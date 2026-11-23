@@ -26,6 +26,15 @@ the release note.
   exact, and unknown plan codes preserve their capitalization. Regression tests
   cover these cases and tolerant reset-count parsing; nonpositive balances
   intentionally show zero rather than matching upstream's `Available` label.
+- Providers: `proxy-claude` and `proxy-codex` read
+  every account a CLIProxyAPI deployment holds from its read-only usage
+  sidecar (`proxy_usage.url`). No token reaches Hermes; each account is its
+  own row, named by `settings.accountNames` (hash prefix → name).
+- Settings: `settings.enabledProviders` limits a refresh to the listed
+  providers; providers left out are neither fetched nor kept in the cache.
+- OpenRouter: the card shows the account balance and this month's usage. The
+  lines on credential count, the unqueried key listing, account membership,
+  total, daily and weekly usage are gone.
 
 ## 3.1.0 — 2026-11-06
 
