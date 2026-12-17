@@ -804,9 +804,16 @@ function balanceText(balance, locale) {
 	return `${money} ${balance.currency}`;
 }
 
+// A row kept from before an HTTP 429: its numbers are the last good reading,
+// not current ones, so it gets the same muted treatment as stale Codex.
+function isHeld(provider) {
+	return Boolean(provider && provider.held_until && !provider.unavailable_reason);
+}
+
 function providerTone(provider) {
 	if (!provider) return "muted";
 	if (provider.unavailable_reason) return "muted";
+	if (isHeld(provider)) return "muted";
 	const r = worstWindow(provider);
 	if (r != null) return toneForRemaining(r);
 	const { available } = accountFacts(provider);
@@ -1612,7 +1619,8 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 	const nowMs = useNow();
 	const cachedRemaining = provider?.display_stale ? provider.display_cached_remaining : provider?.display_remaining;
 	const r = provider && provider.unavailable_reason ? null : provider?.display_accounts ? cachedRemaining : worstWindow(provider);
-	const staleValue = Boolean(provider?.display_accounts && provider.display_stale && r != null);
+	const heldValue = isHeld(provider) && r != null;
+	const staleValue = heldValue || Boolean(provider?.display_accounts && provider.display_stale && r != null);
 	const pair = ringPair(provider);
 	const facts = accountFacts(provider);
 	const value = provider?.display_accounts ? codexValue(r) : provider && provider.unavailable_reason ? tr("valueUnavailable") : r != null ? fmtPct(r) : facts.balances.length ? facts.balances.map((b) => balanceText(b)).join(" · ") : facts.available === true ? tr("valueAvailable") : facts.available === false ? tr("valueUnavailable") : "—";
@@ -1624,7 +1632,7 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 		"button",
 		{
 			type: "button",
-			"aria-label": `${label} ${value}${staleValue ? ` · ${tr("stale")}` : ""}${chipAlertAria(alert)} · ${tr("chipQuotaOpen")}`,
+			"aria-label": `${label} ${value}${heldValue ? ` · ${tr("held")}` : staleValue ? ` · ${tr("stale")}` : ""}${chipAlertAria(alert)} · ${tr("chipQuotaOpen")}`,
 			className: cn(
 				"qm-sb-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem]",
 				"text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground transition-colors",
@@ -1768,7 +1776,7 @@ function makeProviderTip(pid, provider, special) {
 	lines.push(...facts.balances.map((b) => tr("accountBalanceLine", balanceText(b))));
 	if (facts.available != null) lines.push(tr("apiCallsAvailable", facts.available));
 	if (provider.plan) lines.unshift(tr("planLine", provider.plan));
-	lines.unshift(name);
+	lines.unshift(isHeld(provider) ? `${name} · ${tr("held")}` : name);
 	if (details.length) lines.push(...details);
 	lines.push(tr("chipQuotaOpen"));
 	return lines.join("\n");
@@ -2407,6 +2415,7 @@ function ProviderRow({ id, provider, monitor, page = false, headerExtra, special
 							headerExtra || null,
 						],
 					}),
+					isHeld(provider) ? jsx(Pill, { color: "var(--ui-text-tertiary)", children: t("held") }) : null,
 					provider.plan ? jsx(Pill, { color: "var(--ui-text-secondary)", children: provider.plan }) : null,
 				],
 			}),
@@ -2425,8 +2434,9 @@ function ProviderRow({ id, provider, monitor, page = false, headerExtra, special
 			windows.length
 				? jsx("div", {
 						"data-windows": true,
-						style: { display: "grid", gridTemplateColumns: page ? "repeat(auto-fill, minmax(180px, 1fr))" : "minmax(0, 1fr)", gap: "8px 16px" },
-						children: windows.map((w, i) => jsx(WindowTile, { w, resetFormat, providerId: id, showPace: !provider.display_stale }, `${id}-w-${i}`)),
+						...(isHeld(provider) ? { "data-held": true } : {}),
+						style: { display: "grid", gridTemplateColumns: page ? "repeat(auto-fill, minmax(180px, 1fr))" : "minmax(0, 1fr)", gap: "8px 16px", ...(isHeld(provider) ? { opacity: 0.6 } : {}) },
+						children: windows.map((w, i) => jsx(WindowTile, { w, resetFormat, providerId: id, showPace: !provider.display_stale && !isHeld(provider) }, `${id}-w-${i}`)),
 					})
 				: null,
 			// Agent monitor extras: burn rate / "fills before reset" per window and
@@ -5725,6 +5735,7 @@ function QuotaCard({ close }) {
 								children: [
 									jsx(ProviderBadge, { pid }),
 									jsx("span", { style: { ...UI.text, fontWeight: 600, ...UI.ellipsis, flex: "1 1 auto" }, children: providerDisplayName(pid, p) }),
+									isHeld(p) ? jsx(Pill, { color: "var(--ui-text-tertiary)", children: t("held") }) : null,
 									p.plan ? jsx(Pill, { color: "var(--ui-text-tertiary)", children: p.plan }) : null,
 								],
 							}),
@@ -5732,7 +5743,7 @@ function QuotaCard({ close }) {
 								? jsx("span", { "data-card-unavailable": "", style: { ...UI.meta, overflowWrap: "anywhere" }, children: t("unavailable", p.unavailable_reason) })
 								: null,
 							windows.length
-								? jsx("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(116px, 1fr))", gap: "6px 12px" }, children: windows.map((w, j) => jsx(QuotaCardWindow, { w, nowMs, providerId: pid, showPace: !p.display_stale }, `${w.label}-${j}`)) })
+								? jsx("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(116px, 1fr))", gap: "6px 12px" }, children: windows.map((w, j) => jsx(QuotaCardWindow, { w, nowMs, providerId: pid, showPace: !p.display_stale && !isHeld(p) }, `${w.label}-${j}`)) })
 								: null,
 							balances.length ? jsx("span", { style: UI.meta, children: balances.map((b) => balanceText(b)).join(" · ") }) : null,
 							// Codex credits are live quota state, not pane trivia: this
@@ -7797,6 +7808,7 @@ const I18N_EN = {
 	valueUnknown: "unknown",
 	valueLeft: (v) => `${v} left`,
 	stale: "stale",
+	held: "held",
 	valueUnavailable: "unavailable",
 	valueAvailable: "available",
 	quotaBreakdown: "Quota breakdown:",
@@ -8240,6 +8252,7 @@ const I18N_TR = {
 	valueUnknown: "bilinmiyor",
 	valueLeft: (v) => `${v} kaldı`,
 	stale: "eski",
+	held: "tutuluyor",
 	valueUnavailable: "kullanılamıyor",
 	valueAvailable: "kullanılabilir",
 	quotaBreakdown: "Kota dökümü:",
@@ -8705,6 +8718,7 @@ const I18N_DE = {
 	valueUnknown: "unbekannt",
 	valueLeft: (v) => `${v} übrig`,
 	stale: "veraltet",
+	held: "gehalten",
 	valueUnavailable: "nicht verfügbar",
 	valueAvailable: "verfügbar",
 	quotaBreakdown: "Kontingent im Detail:",
@@ -9148,6 +9162,7 @@ const I18N_ES = {
 	valueUnknown: "desconocido",
 	valueLeft: (v) => `${v} restante`,
 	stale: "desactualizado",
+	held: "retenido",
 	valueUnavailable: "no disponible",
 	valueAvailable: "disponible",
 	quotaBreakdown: "Desglose de cuota:",
@@ -9591,6 +9606,7 @@ const I18N_FR = {
 	valueUnknown: "inconnu",
 	valueLeft: (v) => `${v} restant`,
 	stale: "périmé",
+	held: "conservé",
 	valueUnavailable: "indisponible",
 	valueAvailable: "disponible",
 	quotaBreakdown: "Détail du quota :",
@@ -10034,6 +10050,7 @@ const I18N_RU = {
 	valueUnknown: "неизвестно",
 	valueLeft: (v) => `осталось ${v}`,
 	stale: "устарело",
+	held: "удержано",
 	valueUnavailable: "недоступно",
 	valueAvailable: "доступно",
 	quotaBreakdown: "Квоты подробно:",
@@ -10477,6 +10494,7 @@ const I18N_JA = {
 	valueUnknown: "不明",
 	valueLeft: (v) => `残り ${v}`,
 	stale: "古いデータ",
+	held: "保持中",
 	valueUnavailable: "利用不可",
 	valueAvailable: "利用可",
 	quotaBreakdown: "クォータの内訳:",
@@ -10920,6 +10938,7 @@ const I18N_ZH = {
 	valueUnknown: "未知",
 	valueLeft: (v) => `剩余 ${v}`,
 	stale: "已过期",
+	held: "已保留",
 	valueUnavailable: "不可用",
 	valueAvailable: "可用",
 	quotaBreakdown: "额度明细：",
@@ -11363,6 +11382,7 @@ const I18N_ZH_HANT = {
 	valueUnknown: "未知",
 	valueLeft: (v) => `剩餘 ${v}`,
 	stale: "已過期",
+	held: "已保留",
 	valueUnavailable: "不可用",
 	valueAvailable: "可用",
 	quotaBreakdown: "額度明細：",
@@ -11806,6 +11826,7 @@ const I18N_AR = {
 	valueUnknown: "غير معروف",
 	valueLeft: (v) => `متبقٍ ${v}`,
 	stale: "قديم",
+	held: "محتفَظ به",
 	valueUnavailable: "غير متاح",
 	valueAvailable: "متاح",
 	quotaBreakdown: "تفصيل الحصة:",
