@@ -44,7 +44,7 @@ class DeepSeekTests(unittest.TestCase):
     def test_account_balances_preserve_currency_and_precision(self):
         result = self.fetch(self.payload())
         self.assertIsNone(result.unavailable_reason)
-        self.assertIsNone(result.plan)
+        self.assertEqual(result.plan, 'Pay-as-you-go')
         self.assertEqual(result.windows, [])
         self.assertIs(result.api_calls_available, True)
         self.assertEqual([(b.currency, b.total_balance) for b in result.account_balances], [('USD', '12.50'), ('CNY', '25.125')])

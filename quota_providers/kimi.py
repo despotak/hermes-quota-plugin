@@ -36,7 +36,7 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from .api_keys import amount, get_json
-from .base import AccountBalance, QuotaResult, QuotaWindow, build_unavailable, urlopen_no_redirect
+from .base import PAYG_PLAN, AccountBalance, QuotaResult, QuotaWindow, build_unavailable, urlopen_no_redirect
 
 _DEFAULT_BASE_URL = "https://api.kimi.com/coding"
 _WEB_URL = "https://www.kimi.com/apiv2/kimi.gateway.billing.v1.BillingService/GetUsages"
@@ -136,7 +136,7 @@ def _fetch_platform_balance(api_key: str, currency: str, base_url: str) -> Quota
             details.append(f"Cash: {cash:f}")
         details.append("Moonshot platform account balance (no subscription windows)")
         return QuotaResult(
-            label="kimi", details=details,
+            label="kimi", details=details, plan=PAYG_PLAN,
             account_balances=[AccountBalance(
                 currency, f"{total:f}",
                 f"{voucher:f}" if voucher is not None else None,

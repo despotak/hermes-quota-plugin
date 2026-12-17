@@ -3,10 +3,12 @@
 GET https://api.deepseek.com/user/balance, Bearer API key. Documented shape:
 {"is_available": true, "balance_infos": [{"currency": "USD",
 "total_balance": "12.50", "granted_balance": "0", "topped_up_balance": "12.50"}]}.
-Balances have no quota denominator; never invent a percentage or plan.
+Balances have no quota denominator; never invent a percentage. DeepSeek only
+sells prepaid pay-as-you-go access, so a successful balance read is labelled
+``PAYG_PLAN``.
 """
 from .api_keys import amount, get_json, resolve_api_key
-from .base import AccountBalance, QuotaResult, build_unavailable
+from .base import PAYG_PLAN, AccountBalance, QuotaResult, build_unavailable
 from .registry import register
 
 
@@ -51,7 +53,7 @@ def fetch_deepseek_quota() -> QuotaResult:
             details.append(f"{currency} total: {total:f}; granted: {granted:f}; topped-up: {topped:f}")
         details.append("Direct API account balance (native credential); currencies are not combined")
         details.append("The balance endpoint does not report per-key spending limits")
-        return QuotaResult(label="deepseek", details=details,
+        return QuotaResult(label="deepseek", details=details, plan=PAYG_PLAN,
                            account_balances=account_balances, api_calls_available=payload["is_available"])
     except Exception:
         return build_unavailable("deepseek", "fetch-error")

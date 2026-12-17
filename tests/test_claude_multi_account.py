@@ -81,6 +81,8 @@ def setUpModule():  # noqa: N802 - unittest hook
     for patch in (
         mock.patch.object(_b, "_load_shared_payload", return_value=None),
         mock.patch.object(_b, "_store_shared_payload", return_value=None),
+        mock.patch.object(_b, "_load_cached_plan", return_value=(False, None)),
+        mock.patch.object(_b, "_store_cached_plan", return_value=None),
     ):
         patch.start()
         _SHARE_PATCHES.append(patch)
@@ -468,7 +470,8 @@ class SourcePrecedenceTests(unittest.TestCase):
             read_auths = []
 
             def _opener(req, timeout=None):  # noqa: ANN001, ARG001
-                read_auths.append(req.get_header("Authorization"))
+                if req.full_url == builtin._ANTHROPIC_USAGE_URL:
+                    read_auths.append(req.get_header("Authorization"))
                 return _Resp(json.dumps(_payload(10.0)).encode("utf-8"))
 
             with mock.patch.dict(sys.modules, _config_modules(settings)), \

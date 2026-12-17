@@ -195,6 +195,31 @@ class QuotaResult:
         ) and self.unavailable_reason is None
 
 
+#: Plan label for vendors that only sell prepaid, pay-as-you-go API access.
+#: This is a product fact (they have no tiers or subscriptions), not a guess,
+#: but it is only claimed once a balance fetch has actually succeeded, so an
+#: unavailable card never asserts it.
+PAYG_PLAN = "Pay-as-you-go"
+
+
+def normalize_plan(value: object, limit: int = 40) -> Optional[str]:
+    """Clean a vendor plan string for display.
+
+    Strips and bounds it, and renders an all-lower or all-upper word such as
+    ``free`` / ``FREE`` as ``Free``. Mixed-case labels (``Max 5x``, ``Plus``),
+    acronyms of up to three letters and anything containing digits are left exactly as the vendor sent them.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()[:limit].strip()
+    if not text:
+        return None
+    # Short all-caps words (EDU, API) read as acronyms and stay as sent.
+    if text.isalpha() and (text.islower() or (text.isupper() and len(text) > 3)):
+        return text.capitalize()
+    return text
+
+
 def build_unavailable(
     label: str,
     reason: str,

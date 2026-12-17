@@ -27,6 +27,8 @@ class AnthropicUncertainReadTests(unittest.TestCase):
             mock.patch.object(b, '_claude_accounts_setting', return_value=([], False)),
             mock.patch.object(b, '_core_anthropic_token', return_value='new-account-b'),
             mock.patch.object(b, '_core_anthropic_is_oauth', return_value=True),
+            # The plan read is a separate, separately-tested request.
+            mock.patch.object(b, '_anthropic_plan', return_value=None),
         ):
             patch.start()
             self.addCleanup(patch.stop)
