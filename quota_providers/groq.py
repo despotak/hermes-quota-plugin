@@ -42,9 +42,9 @@ from .registry import register
 
 PROVIDER_ID = "groq"
 _URL = "https://api.groq.com/openai/v1/chat/completions"
-# Smallest generally available model; override with the groqProbeModel setting
+# A small model Groq still serves (its Llama chat models were retired); override with the groqProbeModel setting
 # if Groq retires it.
-_PROBE_MODEL = "llama-3.1-8b-instant"
+_PROBE_MODEL = "openai/gpt-oss-20b"
 _CORE_IDS = ("groq",)
 _ENV_KEYS = ("GROQ_API_KEY",)
 

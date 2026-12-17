@@ -325,7 +325,7 @@ headers on **inference** responses: `GET /openai/v1/models` carries none
 (checked against the live API, despite third-party claims). Reading them costs
 one request, so the provider is opt-in: set `groqProbeEnabled: true` (or
 `HERMES_QUOTA_GROQ_PROBE_ENABLED=1`). Each refresh then sends one
-`max_tokens: 1` chat completion to `llama-3.1-8b-instant` (override with
+`max_tokens: 1` chat completion to `openai/gpt-oss-20b` (override with
 `groqProbeModel`). A 429 still carries the headers and is read, not treated as
 a failure. The credential is Hermes' `groq` provider when the core knows it,
 else the `GROQ_API_KEY` environment variable.
