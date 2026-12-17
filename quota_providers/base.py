@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import email.utils
+import math
+import threading
+import urllib.error
 import urllib.request
 import time
 from dataclasses import dataclass, field
@@ -23,7 +27,79 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 #: Opener that never follows a redirect. Use instead of ``urllib.request.urlopen``
 #: for every request that carries a credential.
-urlopen_no_redirect = urllib.request.build_opener(NoRedirectHandler()).open
+_open_no_redirect = urllib.request.build_opener(NoRedirectHandler()).open
+
+#: Hold applied when a provider answers 429 without a usable ``Retry-After``.
+DEFAULT_RETRY_AFTER_S = 10 * 60
+#: Upper bound on any hold: a hostile or buggy header must not park a row for days.
+MAX_RETRY_AFTER_S = 60 * 60
+
+
+def parse_retry_after(value: object, now: Optional[float] = None) -> Optional[float]:
+    """Seconds to wait from a ``Retry-After`` header (delta-seconds or HTTP-date).
+
+    Returns ``None`` for a missing, malformed, non-finite or already-elapsed
+    value so callers fall back to :data:`DEFAULT_RETRY_AFTER_S`; a valid value
+    is capped at :data:`MAX_RETRY_AFTER_S`.
+    """
+    if not isinstance(value, str) or not value.strip() or len(value) > 128:
+        return None
+    text = value.strip()
+    seconds: Optional[float] = None
+    if text.isascii() and text.replace(".", "", 1).isdigit():
+        seconds = float(text)
+    else:
+        try:
+            when = email.utils.parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if when is None:
+            return None
+        if when.tzinfo is None:
+            from datetime import timezone
+            when = when.replace(tzinfo=timezone.utc)
+        seconds = when.timestamp() - (time.time() if now is None else now)
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return min(seconds, float(MAX_RETRY_AFTER_S))
+
+
+# A provider fetcher runs on one worker thread and reports 429s through plain
+# ``(payload, reason)`` returns, so the hint travels out-of-band on the thread
+# instead of widening every fetcher's return shape.
+_hint = threading.local()
+
+
+def note_retry_after(seconds: Optional[float]) -> None:
+    """Record that this thread's provider was rate-limited (longest hint wins)."""
+    wait = DEFAULT_RETRY_AFTER_S if seconds is None else min(float(seconds), float(MAX_RETRY_AFTER_S))
+    current = getattr(_hint, "seconds", None)
+    _hint.seconds = wait if current is None else max(current, wait)
+
+
+def note_http_error(exc: BaseException) -> None:
+    """Capture ``Retry-After`` from an ``HTTPError`` that answered 429."""
+    if isinstance(exc, urllib.error.HTTPError) and exc.code == 429:
+        headers = getattr(exc, "headers", None)
+        note_retry_after(parse_retry_after(headers.get("Retry-After") if headers else None))
+
+
+def reset_retry_after() -> None:
+    _hint.seconds = None
+
+
+def take_retry_after() -> Optional[float]:
+    """Seconds noted on this thread since :func:`reset_retry_after`, if any."""
+    return getattr(_hint, "seconds", None)
+
+
+def urlopen_no_redirect(*args, **kwargs):
+    """``urlopen`` that never follows redirects and notes 429 ``Retry-After``."""
+    try:
+        return _open_no_redirect(*args, **kwargs)
+    except urllib.error.HTTPError as exc:
+        note_http_error(exc)
+        raise
 
 
 @dataclass
@@ -105,6 +181,10 @@ class QuotaResult:
     accounts: list[Union[QuotaAccount, QuotaResult]] = field(default_factory=list)
     # Explicit label for legacy single-account provider records (Codex).
     account_label: Optional[str] = None
+    # Epoch seconds: when the provider answered 429, do not call it again
+    # before this. ``None`` lets the cache use the Retry-After seen on the
+    # request, or the default hold.
+    retry_after: Optional[float] = None
 
     def has_data(self) -> bool:
         return (

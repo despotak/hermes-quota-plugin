@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 import urllib.error
 import urllib.request
 
-from .base import urlopen_no_redirect
+from .base import note_http_error, urlopen_no_redirect
 
 
 def resolve_api_key(provider: str):
@@ -47,6 +47,7 @@ def get_json(url: str, secret: str, timeout: float | None = None, key_header: st
             return None, "bad-json"
     except urllib.error.HTTPError as exc:
         code = exc.code
+        note_http_error(exc)
         if exc.fp is not None:
             exc.close()
         return None, "auth-failed" if code == 401 else f"http-{code}"

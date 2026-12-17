@@ -48,8 +48,8 @@ def items_from_cache(cache: Optional[Dict[str, Any]] = None) -> List[Dict[str, A
     fetched = iso_ts(cache.get("fetched_at"))
     items = []
     for key, rec in (cache.get("providers") or {}).items():
-        if not isinstance(rec, dict):
-            continue
+        if not isinstance(rec, dict) or rec.get("held_until"):
+            continue  # a held row replays an old reading; it is not a new sample
         base = rec.get("provider") or str(key).split(":", 1)[0]
         raw_nested = rec.get("accounts")
         nested: List[Any] = raw_nested if isinstance(raw_nested, list) else []

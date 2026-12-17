@@ -58,6 +58,9 @@ from typing import Any, Optional
 
 from hermes_constants import get_hermes_home
 from .quota_providers import PROVIDER_FETCHERS, QuotaAccount, QuotaResult, GENERATED_ACCOUNT_ID_PREFIX
+from .quota_providers.base import (
+    DEFAULT_RETRY_AFTER_S, MAX_RETRY_AFTER_S, reset_retry_after, take_retry_after,
+)
 from .quota_providers.codex import display_label
 from . import codex_special_reset
 
@@ -175,6 +178,8 @@ def _result_to_record(res: QuotaResult) -> dict[str, Any]:
     }
     if res.account_label:
         record["account_label"] = res.account_label
+    if res.retry_after is not None:
+        record["retry_after"] = res.retry_after
     if res.accounts:
         record["accounts"] = [
             ({
@@ -332,9 +337,93 @@ def _collect_special_reset(previous: Any, configured: bool,
         return codex_special_reset.stale_entry(previous, "fetch-error")
 
 
+# A 429 from a provider is reported as one of these reasons ("http-429" from
+# the shared HTTP helpers, "rate-limited" from fetchers with their own cooldown).
+RATE_LIMIT_REASONS = frozenset({"rate-limited", "http-429"})
+# A held reading older than this is no longer worth showing as "last reading".
+HELD_MAX_AGE_S = 6 * 60 * 60
+_HELD_NOTE_PREFIX = "Last reading from "
+
+
+def _is_rate_limited(record: Any) -> bool:
+    return isinstance(record, dict) and record.get("unavailable_reason") in RATE_LIMIT_REASONS
+
+
+def _hold_epoch(record: dict[str, Any]) -> Optional[float]:
+    """Epoch until which a rate-limited fetch result must not be retried."""
+    rows = [record] + [a for a in (record.get("accounts") or []) if isinstance(a, dict)]
+    if not any(_is_rate_limited(r) for r in rows):
+        return None
+    explicit = record.get("retry_after")
+    if isinstance(explicit, (int, float)) and not isinstance(explicit, bool) and explicit > time.time():
+        return min(float(explicit), time.time() + MAX_RETRY_AFTER_S)
+    noted = take_retry_after()
+    return time.time() + (DEFAULT_RETRY_AFTER_S if noted is None else noted)
+
+
+def _iso(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, timezone.utc).isoformat()
+
+
+def _epoch(value: Any) -> Optional[float]:
+    if not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def _clock(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, local_tz()).strftime("%H:%M")
+
+
+def _has_reading(row: Any) -> bool:
+    return (isinstance(row, dict) and not row.get("unavailable_reason")
+            and bool(row.get("windows") or row.get("account_balances")))
+
+
+def _held_in_future(row: Any, now: float) -> bool:
+    until = _epoch(row.get("held_until")) if isinstance(row, dict) else None
+    return until is not None and until > now
+
+
+def _apply_hold(key: str, row: dict[str, Any], until: float,
+                previous: Any, previous_fetched: Optional[float], now: float) -> dict[str, Any]:
+    """Row for a rate-limited fetch: the last good reading, marked held.
+
+    Without a usable previous reading the unavailable row stays as the fetcher
+    reported it, but still records ``held_until`` so the next sweep does not
+    call the endpoint again before the hold lapses.
+    """
+    since = None
+    if _has_reading(previous):
+        since = _epoch(previous.get("held_since")) or previous_fetched
+    if since is None or now - since > HELD_MAX_AGE_S:
+        held = dict(row)
+        held.pop("retry_after", None)
+        held["held_until"] = _iso(until)
+        return held
+    carried = dict(previous)
+    carried["unavailable_reason"] = None
+    carried["held_until"] = _iso(until)
+    carried["held_since"] = _iso(since)
+    carried.pop("retry_after", None)
+    note = f"{_HELD_NOTE_PREFIX}{_clock(since)} · rate-limited until {_clock(until)}"
+    details = [d for d in (carried.get("details") or [])
+               if not (isinstance(d, str) and d.startswith(_HELD_NOTE_PREFIX))]
+    details.append(note)
+    carried["details"] = details
+    return carried
+
+
 def _fetch_one(provider_id: str, fetcher: Any) -> dict[str, Any]:
     """Run one fetcher. Fail-open by contract — never raises."""
     try:
+        reset_retry_after()
         res = fetcher()
         if res is None:
             return _unavailable_record(provider_id, "no-data")
@@ -345,7 +434,13 @@ def _fetch_one(provider_id: str, fetcher: Any) -> dict[str, Any]:
         # QuotaResult is mutable and a provider or downstream integration can
         # still supply malformed fields (for example windows=None). Keep
         # serialization inside the fail-open boundary just like the fetch.
-        return _result_to_record(res)
+        record = _result_to_record(res)
+        hold = _hold_epoch(record)
+        if hold is not None:
+            record["retry_after"] = hold
+        else:
+            record.pop("retry_after", None)
+        return record
     except Exception:
         logger.debug("quota_cache ▸ fetcher %s failed while fetching/serializing",
                      provider_id, exc_info=True)
@@ -365,7 +460,20 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     """
     budget_s = REFRESH_BUDGET_S if budget is None else max(0.0, float(budget))
     previous_special = read_quota_cache().get("codex_special_reset")
-    items = list(PROVIDER_FETCHERS.items())
+    previous_cache = read_quota_cache()
+    previous_providers = previous_cache.get("providers") or {}
+    previous_fetched = _epoch(previous_cache.get("fetched_at"))
+    started_at = time.time()
+    # A provider whose every cached row is still inside its hold is not called
+    # again: the hold lives in the cache file, so a fresh CLI process honours it.
+    held_rows: dict[str, dict[str, Any]] = {}
+    for provider_id in PROVIDER_FETCHERS:
+        rows = {k: v for k, v in previous_providers.items()
+                if k == provider_id or str(k).startswith(provider_id + ":")}
+        if rows and all(_held_in_future(v, started_at) for v in rows.values()):
+            held_rows[provider_id] = rows
+    items = [(pid, f) for pid, f in PROVIDER_FETCHERS.items() if pid not in held_rows]
+    all_ids = list(PROVIDER_FETCHERS)
     results: dict[str, Any] = {}
     lock = threading.Lock()
     deadline = time.monotonic() + budget_s
@@ -406,6 +514,10 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     def _special_worker() -> None:
         try:
             codex_done = events.get("openai-codex")
+            if codex_done is None and "openai-codex" in held_rows:
+                codex_done = threading.Event()
+                codex_done.set()
+                results["openai-codex"] = held_rows["openai-codex"].get("openai-codex")
             if codex_done is None:
                 special_result["entry"] = codex_special_reset.empty_entry(
                     "codex-not-configured")
@@ -430,15 +542,26 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
 
     with lock:
         providers: dict[str, Any] = {}
+        for provider_id, rows in held_rows.items():
+            providers.update({k: dict(v) for k, v in rows.items()})
         for provider_id, _fetcher in items:
             record = results.get(provider_id) or _unavailable_record(provider_id, "timeout")
-            providers.update(_expand_accounts(provider_id, record))
+            hold = None
+            if isinstance(record, dict):
+                record = dict(record)
+                hold = record.pop("retry_after", None)
+            rows = _expand_accounts(provider_id, record)
+            if hold is not None:
+                rows = {k: (_apply_hold(k, v, hold, previous_providers.get(k),
+                                        previous_fetched, started_at)
+                            if _is_rate_limited(v) else v)
+                        for k, v in rows.items()}
+            providers.update(rows)
         # A sweep whose registry is incomplete (a stub registry in a test, an
         # import race) must not delete providers it never tried. Carry the
         # previous record forward, marked so the display never presents it as
         # current.
-        swept = {provider_id for provider_id, _fetcher in items}
-        previous_providers = read_quota_cache().get("providers") or {}
+        swept = set(all_ids)
         orphans = [key for key in previous_providers
                    if str(key).split(":", 1)[0] not in swept]
         for key in orphans:

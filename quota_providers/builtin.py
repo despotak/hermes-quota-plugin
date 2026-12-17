@@ -38,6 +38,7 @@ from .base import (
     QuotaResult,
     QuotaWindow,
     build_unavailable,
+    note_retry_after,
     urlopen_no_redirect,
 )
 from .registry import register as _register
@@ -503,12 +504,14 @@ def _save_backoff(state: dict[str, float]) -> None:
                 pass
 
 
-def _anthropic_cooling_down(token: str) -> bool:
+def _anthropic_cooldown_remaining(token: str) -> float:
     import time
 
-    now = time.time()
-    state = _load_backoff()
-    return state.get(_backoff_key(token), 0.0) > now
+    return _load_backoff().get(_backoff_key(token), 0.0) - time.time()
+
+
+def _anthropic_cooling_down(token: str) -> bool:
+    return _anthropic_cooldown_remaining(token) > 0
 
 
 def _open_anthropic_cooldown(token: str, *, deadline=None) -> None:
@@ -566,6 +569,8 @@ def _request_anthropic_usage_locked(
         stale = _load_shared_payload(token, _ANTHROPIC_SHARED_STALE_MAX_S)
         if stale is not None:
             return stale, None
+        # Tell the cache sweep how long this account stays off-limits.
+        note_retry_after(_anthropic_cooldown_remaining(token))
         return None, "rate-limited"
     request = urllib.request.Request(
         _ANTHROPIC_USAGE_URL,
@@ -592,6 +597,7 @@ def _request_anthropic_usage_locked(
             return None, "auth-failed"
         if exc.code == 429:
             _open_anthropic_cooldown(token, deadline=deadline)
+            note_retry_after(_ANTHROPIC_RATE_LIMIT_COOLDOWN_S)
             stale = _load_shared_payload(token, _ANTHROPIC_SHARED_STALE_MAX_S)
             if stale is not None:
                 return stale, None
