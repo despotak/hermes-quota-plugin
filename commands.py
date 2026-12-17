@@ -56,6 +56,7 @@ _PROVIDER_NAMES = {
     "groq": "Groq",
     "mistral": "Mistral AI",
     "venice": "Venice AI",
+    "chutes": "Chutes AI",
     "elevenlabs": "ElevenLabs",
     "nano-gpt": "NanoGPT",
     "experientiallabs": "Experiential Labs",

@@ -75,6 +75,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "novita": {"env": "NOVITA_API_KEY", "settings": "/settings?tab=keys&key=NOVITA_API_KEY"},
     "mistral": {"hermes": "mistral-ai", "settings": PROVIDERS_KEYS_PATH},
     "venice": {"env": "VENICE_API_KEY", "settings": "/settings?tab=keys&key=VENICE_API_KEY"},
+    "chutes": {"hermes": "chutes", "env": "CHUTES_API_KEY", "settings": "/settings?tab=keys&key=CHUTES_API_KEY"},
     "elevenlabs": {"env": "ELEVENLABS_API_KEY", "settings": "/settings?tab=keys&key=ELEVENLABS_API_KEY"},
     "experientiallabs": {"env": "EXPLABS_API_KEY", "settings": "/settings?tab=keys&key=EXPLABS_API_KEY"},
 }

@@ -575,6 +575,11 @@ const PROVIDER_SVGS = {
 		viewBox: "0 0 24 24",
 		body: '<path d="M2 4h5l5 11 5-11h5l-9.5 17h-1z"/>',
 	},
+	chutes: {
+		// Original glyph: a chute (funnel into a downward slide), not a vendor mark.
+		viewBox: "0 0 24 24",
+		body: '<path d="M3 3h18l-6.5 8v6.5L9.5 21v-10z"/>',
+	},
 	xiaomi: {
 		// XiaomiMiMo mark from @lobehub/icons-static-svg@1.98.0
 		// (icons/xiaomimimo.svg), MIT. Inlined so the widget renders offline.
@@ -635,6 +640,7 @@ const PROVIDER_META = {
 	mistral: { name: "Mistral AI", mono: "M" },
 	venice: { name: "Venice AI", mono: "V" },
 	novita: { name: "Novita AI", mono: "NV" },
+	chutes: { name: "Chutes AI", mono: "C" },
 	elevenlabs: { name: "ElevenLabs", mono: "11" },
 	"nano-gpt": { name: "NanoGPT", mono: "NG" },
 	experientiallabs: { name: "Experiential Labs", mono: "XL" },
@@ -775,7 +781,7 @@ function asProvider(value) {
 function windowHorizon(w) {
 	const label = w && typeof w.label === "string" ? w.label : "";
 	if (/week|month|7[\s-]?d|30[\s-]?d/i.test(label)) return "long";
-	if (/session|hour|5[\s-]?h|daily|day|minute/i.test(label)) return "short";
+	if (/session|hour|4[\s-]?h|5[\s-]?h|daily|day|minute/i.test(label)) return "short";
 	return null;
 }
 
@@ -2158,6 +2164,7 @@ function resetTimeRemaining(w, providerId, nowMs = Date.now()) {
 	const durations = [];
 	if (/\b(?:weekly|week)\b/i.test(label)) durations.push(7 * 24 * 3600);
 	if (/\b(?:5\s*-?\s*(?:h|hours?)|five[- ]hours?)\b/i.test(label)) durations.push(5 * 3600);
+	if (/\b(?:4\s*-?\s*(?:h|hours?)|four[- ]hours?)\b/i.test(label)) durations.push(4 * 3600);
 	if (/\bdaily\b/i.test(label)) durations.push(24 * 3600);
 	if (/(?:^|·\s*)(?:current )?session$/i.test(label) && ["anthropic", "openai-codex", "ollama", "ollama-cloud", "kimi", "minimax", "zai"].includes(baseProviderId(providerId))) durations.push(5 * 3600);
 	if (/^video session$/i.test(label) && baseProviderId(providerId) === "minimax") durations.push(5 * 3600);

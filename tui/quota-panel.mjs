@@ -12,7 +12,7 @@ const SELECTOR = /^[a-z0-9][a-z0-9:_#.-]{0,119}$/i;
 // Keep these public display names aligned with Desktop PROVIDER_META.
 export const PROVIDER_NAMES = {
   anthropic: 'Anthropic', 'openai-codex': 'OpenAI Codex', nous: 'Nous Portal',
-  openrouter: 'OpenRouter', deepseek: 'DeepSeek', deepinfra: 'DeepInfra', groq: 'Groq', mistral: 'Mistral AI', venice: 'Venice AI', novita: 'Novita AI', elevenlabs: 'ElevenLabs', experientiallabs: 'Experiential Labs',
+  openrouter: 'OpenRouter', deepseek: 'DeepSeek', deepinfra: 'DeepInfra', groq: 'Groq', mistral: 'Mistral AI', chutes: 'Chutes AI', venice: 'Venice AI', novita: 'Novita AI', elevenlabs: 'ElevenLabs', experientiallabs: 'Experiential Labs',
   gemini: 'Google Gemini', kimi: 'Kimi / Moonshot', grok: 'xAI Grok',
   'opencode-go': 'OpenCode Go', copilot: 'Copilot', zai: 'Z.ai',
   commandcode: 'CommandCode', cursor: 'Cursor', antigravity: 'Antigravity',

@@ -16,6 +16,7 @@
 | `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription` (`FREE` is shown as `Free`); no balances |
 | `venice` | Hermes `venice` credential if the core knows it, else `VENICE_API_KEY` | USD balance from `GET /api/v1/api_keys/rate_limits`; DIEM, bundled credits and next epoch as detail lines; plan from `apiTier.id`; `accessPermitted: false` marks API calls unavailable. **Not verified against a live account.** |
 | `novita` | Hermes `novita` credential if the core knows it, else `NOVITA_API_KEY` | Account balance in USD from `GET /openapi/v1/billing/balance/detail` (`availableBalance`, wire units 1/10000 USD), no fabricated percentage; plan `Pay-as-you-go`. **Not verified against a live account** |
+| `chutes` | Hermes `chutes` credential if the core knows it, else `CHUTES_API_KEY` | 4-hour (fixed UTC bucket) and Monthly windows (used %, reset) from `GET /users/me/subscription_usage`; plan from `subscription.plan_name` when active, `Free` when inactive. Field names from third-party fixtures; not verified against a live account |
 | `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier` (`free` is shown as `Free`), and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `nano-gpt` | `NANOGPT_API_KEY` via Hermes profile-aware credential lookup | Weekly/daily token and daily image quotas when configured, provider reset times, and separate prepaid USD balance |
 | `opencode-go` | API key | See the OpenCode note below |
@@ -370,6 +371,26 @@ fields give `parse-pending`, never zero.
 **Not verified against a live account:** this was written from the published
 spec and mocked responses only. No status page is attached (the Statuspage JSON
 at `status.venice.ai` could not be fetched).
+
+### Chutes
+
+Reads `GET https://api.chutes.ai/users/me/subscription_usage` with
+`Authorization: Bearer <key>`. The credential is Hermes' `chutes` provider when
+the installed core knows it, otherwise the `CHUTES_API_KEY` environment variable.
+
+The OpenAPI schema types the response as a bare string, so the field names are
+taken from CodexBar's `docs/chutes.md` and `Tests/ChutesProviderTests.swift`:
+`subscription.{active, plan_name, current_period_end}`,
+`monthly.{used, limit, resets_at, unit}` and
+`rolling_window.{requests, limit, window_minutes, reset_at}`. **These are field
+names from third-party fixtures; not verified against a live account.** Window
+semantics follow the server source (`api/invocation/util.py`): a monthly cap and
+a fixed-UTC 4-hour cap that resets at multiples of 4 h UTC. They become a
+`4-hour` window (the short ring) and a `Monthly` window (the long ring), so the
+status chip shows concentric rings. Percentages are `used / limit` only when
+`limit` is positive. If the reset of the 4-hour window is missing, the next UTC
+4-hour boundary is used. The body may be a JSON string holding JSON; any shape
+without a usable window is reported as `parse-pending`.
 
 ### OpenRouter
 
