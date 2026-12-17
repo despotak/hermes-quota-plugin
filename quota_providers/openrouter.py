@@ -5,6 +5,9 @@ GET /api/v1/key: {"data": {"limit": number|null, "limit_remaining": number,
 "usage_monthly": number, "limit_reset": string|null}}.
 GET /api/v1/credits: {"data": {"total_credits": number, "total_usage": number}}.
 
+``data.is_free_tier`` (boolean) of the primary/native key sets the provider plan
+(``Free tier`` / ``Pay-as-you-go``; absent -> no plan).
+
 /key cannot establish account identity; equal balances cannot establish it
 either. Never sum wallets or query management /keys to inventory an account.
 All credential/HTTP helpers are provider-local to avoid coupling other fetchers.
@@ -135,11 +138,13 @@ def _key_result(label, secret):
     try:
         payload, error = _get_json(f"{_BASE_URL}/key", secret)
         if error:
-            return [], [f"{label}: unavailable ({error})"]
+            return [], [f"{label}: unavailable ({error})"], None
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, dict):
-            return [], [f"{label}: unavailable (parse-pending)"]
+            return [], [f"{label}: unavailable (parse-pending)"], None
         details, windows = [], []
+        free = data.get("is_free_tier")
+        plan = None if not isinstance(free, bool) else ("Free tier" if free else "Pay-as-you-go")
         limit, left = _amount(data.get("limit")), _amount(data.get("limit_remaining"))
         if limit is not None and limit >= 0:
             text = f"{label}: key cap USD {limit:.2f}"
@@ -160,9 +165,9 @@ def _key_result(label, secret):
             details.append(f"{label}: usage this month UTC USD {value:.4f}")
         if not details:
             details.append(f"{label}: unavailable (parse-pending)")
-        return windows, details
+        return windows, details, plan
     except Exception:
-        return [], [f"{label}: unavailable (fetch-error)"]
+        return [], [f"{label}: unavailable (fetch-error)"], None
 
 
 def _wallet_result(label, secret):
@@ -215,14 +220,16 @@ def fetch_openrouter_quota() -> QuotaResult:
             [AccountBalance(currency="USD", total_balance=f"{wallet_remaining:.2f}")]
             if wallet_remaining is not None else []
         )
-        windows = []
+        windows, plan = [], None
         for index, (label, _) in enumerate(credentials):
-            ws, ds = results.get(index, ([], [f"{label}: unavailable (timeout)"]))
+            ws, ds, key_plan = results.get(index, ([], [f"{label}: unavailable (timeout)"], None))
+            if index == 0 and label.endswith("(native)"):
+                plan = key_plan
             has_data = has_data or bool(ws) or any(not d.startswith(f"{label}: unavailable (") for d in ds)
             windows.extend(ws)
             details.extend(ds)
         return QuotaResult(label="openrouter", windows=windows, details=details,
-                           account_balances=balances,
+                           account_balances=balances, plan=plan,
                            unavailable_reason=None if has_data else "no-data")
     except Exception:
         return build_unavailable("openrouter", "fetch-error")

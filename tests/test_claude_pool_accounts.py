@@ -26,6 +26,24 @@ if str(ROOT) not in sys.path:
 import quota_providers.builtin as builtin  # noqa: E402
 
 
+_PLAN_PATCHES = []
+
+
+def setUpModule():  # noqa: N802 - unittest hook
+    # The plan cache must never touch the real Hermes root during tests.
+    for patch in (
+        mock.patch.object(builtin, "_load_cached_plan", return_value=(False, None)),
+        mock.patch.object(builtin, "_store_cached_plan", return_value=None),
+    ):
+        patch.start()
+        _PLAN_PATCHES.append(patch)
+
+
+def tearDownModule():  # noqa: N802 - unittest hook
+    while _PLAN_PATCHES:
+        _PLAN_PATCHES.pop().stop()
+
+
 class _Row:
     def __init__(self, id, label, token, *, auth_type="oauth", status=None, expires_ms=None):  # noqa: A002
         self.id = id

@@ -2,25 +2,25 @@
 
 | Provider | Source | Notes |
 | --- | --- | --- |
-| `anthropic` | Anthropic OAuth usage API | One bounded read maps session/weekly windows, model-scoped weekly limits such as **Fable week**, and extra usage. Additional Claude logins can be shown side by side — see [Claude accounts](claude-accounts.md) |
+| `anthropic` | Anthropic OAuth usage API | One bounded read maps session/weekly windows, model-scoped weekly limits such as **Fable week**, and extra usage. The plan badge (`Max 5x`, `Max 20x`, `Max`, `Pro`, `Team`, `Enterprise`; an inactive subscription appends its status, e.g. `Max 5x (past_due)`) comes from `GET /api/oauth/profile`, read at most once per token per 24 h, never during a 429 cooldown, and a failure just leaves the plan blank. Additional Claude logins can be shown side by side — see [Claude accounts](claude-accounts.md) |
 | `openai-codex` | local OAuth | Also parses `additional_rate_limits` to surface **per-model Spark limits** (`5.3 Codex Spark · 5h`, `· Weekly`) that stay hidden elsewhere, and the `credits.balance` decimal string as a `Credits:` line — see [Codex credits](#codex-credits) |
 | `copilot` | local OAuth | Plan badge + windows |
 | `nous` | Nous Portal | Works on free accounts |
 | `gemini` | local CLI / OAuth | Detects the tier via `loadCodeAssist` |
 | `antigravity` | Reads `gemini:antigravity` from Windows Credential Manager; the `gemini` / `antigravity` item from macOS Keychain; or `~/.gemini/antigravity-cli/antigravity-oauth-token` on Linux | **Opt-in, disabled by default.** Google AI Pro pools — Gemini and Claude/GPT each with a 5-hour and a weekly window; plan from `loadCodeAssist` (`paidTier` wins over `currentTier`). When enabled, refreshes with Antigravity's installed-app OAuth client identity and impersonates its `User-Agent: antigravity/2.8.0 windows/amd64`. Credential stores are read-only. |
-| `kimi` | Hermes `kimi-coding` auth (dotenv/pool) or `~/kimi_session.json` | Session (5h), Monthly, and rate windows from `api.kimi.com/coding/v1/usages` |
-| `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; see below |
-| `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage |
-| `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage |
-| `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription`; no balances |
-| `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier`, and an `N / M characters` detail line. Missing key shows `no-credentials`. |
+| `kimi` | Hermes `kimi-coding` auth (dotenv/pool) or `~/kimi_session.json` | Session (5h), Monthly, and rate windows from `api.kimi.com/coding/v1/usages`. A Moonshot platform key (prepaid balance only) is labelled `Pay-as-you-go` once the balance read succeeds |
+| `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; plan `Free tier` / `Pay-as-you-go` from the native key's `is_free_tier` (absent: no plan); see below |
+| `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
+| `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
+| `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription` (`FREE` is shown as `Free`); no balances |
+| `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier` (`free` is shown as `Free`), and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `opencode-go` | API key | See the OpenCode note below |
 | `zai` | Z.ai API key | GLM Coding Plan Session, Weekly and web-tools windows |
 | `commandcode` | Command Code CLI `~/.commandcode/auth.json`, then Hermes `commandcode` API-key auth | 5h, Weekly, and a known-plan Cycle window |
 | `cursor` | `cursor-agent` login (macOS keychain or `auth.json`) | Read-only credential use; Included and API billing-cycle percents; personal on-demand cap as a window, personal/team pools as details. If the session expires, run `cursor-agent login`; the plugin never exchanges refresh tokens or writes to Cursor's credential store. |
 | `minimax` | Subscription Key **or** OAuth (`minimax-oauth`) | Token Plan 5h + Weekly windows per model; pay-as-you-go keys show `no-subscription`. Subscription Keys from both MiniMax platforms work: the CN hosts (`minimaxi.com`) are tried after the international ones when a host rejects the key as "invalid api key". The `video` model bucket is **opt-in** (default off — low tiers don't include video, so the entry reports a meaningless 100%). Enable with `hermes config set plugins.entries.quota.settings.minimaxVideoEnabled true` or `HERMES_QUOTA_MINIMAX_VIDEO_ENABLED=1`. |
 | `ollama` | `OLLAMA_API_KEY` (`sk-…`, from ollama.com/settings) | Ollama Cloud, from `GET /api/balance` (included allowance + balance, the reset period, purchased credit) and `GET /api/usage?range=30d` (spend, requests, tokens); `POST /api/me` supplies the plan label. The **Included credits** bar is the share drawn from the plan allowance, and the reset is the provider's own `period.until`. **Account balance** is the purchased wallet, which is separate money. See below. |
-| `grok` | Hermes `xai-oauth` bearer, then browser cookies | **Opt-in**, disabled by default. Reuses the Hermes xAI OAuth access token for the billing endpoint when present, then falls back to `grok_session.json`, Firefox, and Chromium-family cookies. Windows DPAPI/AES-GCM cookie decryption is supported; the xAI API exposes no plan or account name, so the card shows neither. |
+| `grok` | Hermes `xai-oauth` bearer, then browser cookies | **Opt-in**, disabled by default. Reuses the Hermes xAI OAuth access token for the billing endpoint when present, then falls back to `grok_session.json`, Firefox, and Chromium-family cookies. Windows DPAPI/AES-GCM cookie decryption is supported; an inference key exposes no plan or account name (only a management key would, deliberately out of scope), so the card shows neither. |
 
 Each fetcher is **fail-open**: a broken provider shows `unavailable (<reason>)`
 and never blocks the rest.
@@ -165,8 +165,9 @@ The plugin does not enumerate, rotate, or write credential pools.
 This is the direct DeepSeek account balance, not usage of DeepSeek models through
 OpenRouter. Each returned USD/CNY balance stays separate, with total, granted and
 topped-up amounts preserved as decimal strings in the cache. No account balances
-are added together, no per-key spending limit is inferred, and no plan or quota
-percentage is invented. Zero balances and `is_available: false` are valid data.
+are added together, no per-key spending limit is inferred, and no quota
+percentage is invented. The card's plan is `Pay-as-you-go`, a product fact
+(DeepSeek sells only prepaid API access), shown only after a successful balance read. Zero balances and `is_available: false` are valid data.
 
 The pane shows a balance headline and API-call availability in both clean and
 dense modes. Dense mode and `/quota deepseek` also show the detailed breakdown.

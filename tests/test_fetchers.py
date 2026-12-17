@@ -33,6 +33,8 @@ def setUpModule():  # noqa: N802 - unittest hook
     for patch in (
         mock.patch.object(_b, "_load_shared_payload", return_value=None),
         mock.patch.object(_b, "_store_shared_payload", return_value=None),
+        mock.patch.object(_b, "_load_cached_plan", return_value=(False, None)),
+        mock.patch.object(_b, "_store_cached_plan", return_value=None),
     ):
         patch.start()
         _SHARE_PATCHES.append(patch)
@@ -1117,6 +1119,8 @@ class AnthropicScopedLimitTests(unittest.TestCase):
         seen = []
 
         def _opener(_req, timeout=None):  # noqa: ANN001
+            if _req.full_url == builtin._ANTHROPIC_PROFILE_URL:
+                return _FakeResponse(b"{}")  # the separate, cached plan read
             seen.append(timeout)
             return _FakeResponse(json.dumps(_ANTHROPIC_LIMITS_PAYLOAD).encode())
 

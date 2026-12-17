@@ -32,7 +32,7 @@ class ElevenLabsTests(unittest.TestCase):
         self.assertEqual(get.call_args.args, ("https://api.elevenlabs.io/v1/user/subscription", KEY))
         self.assertEqual(get.call_args.kwargs["key_header"], "xi-api-key")
         self.assertIsNone(result.unavailable_reason)
-        self.assertEqual(result.plan, "creator")
+        self.assertEqual(result.plan, "Creator")
         w, = result.windows
         self.assertEqual((w.label, w.used_percent, w.reset_at), ("Monthly characters", 25.0, "2027-01-15T08:00:00Z"))
         self.assertEqual(result.details, ["25,000 / 100,000 characters"])

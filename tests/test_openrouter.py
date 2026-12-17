@@ -230,7 +230,7 @@ class OpenRouterTests(unittest.TestCase):
         for limit, left, expected in [(0, 0, []), (None, None, []), (5, 0, [100]), (5, -1, []), (5, 6, [])]:
             with self.subTest(limit=limit, left=left):
                 with mock.patch.object(mod, "_get_json", return_value=({"data": {"limit": limit, "limit_remaining": left, "usage_monthly": 0}}, None)):
-                    windows, details = mod._key_result("Key 1", "FAKE_A")
+                    windows, details, _plan = mod._key_result("Key 1", "FAKE_A")
                 self.assertEqual([w.used_percent for w in windows], expected)
                 self.assertIn("Key 1: usage this month UTC USD 0.0000", details)
                 if left == 0:
@@ -258,7 +258,7 @@ class OpenRouterTests(unittest.TestCase):
         mod = self.module()
         for payload in (None, [], {}, {"data": []}, {"data": {"limit": True, "usage": "NaN"}}, {"data": {"label": "PRIVATE_SECRET"}}):
             with self.subTest(payload=payload), mock.patch.object(mod, "_get_json", return_value=(payload, None)):
-                windows, details = mod._key_result("Key 1", "FAKE_A")
+                windows, details, _plan = mod._key_result("Key 1", "FAKE_A")
             self.assertEqual(windows, [])
             self.assertEqual(details, ["Key 1: unavailable (parse-pending)"])
 

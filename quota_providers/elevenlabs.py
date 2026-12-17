@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from .api_keys import get_json
-from .base import QuotaResult, QuotaWindow, build_unavailable
+from .base import QuotaResult, normalize_plan, QuotaWindow, build_unavailable
 from .registry import register
 
 PROVIDER_ID = "elevenlabs"
@@ -66,8 +66,7 @@ def fetch_elevenlabs_quota() -> QuotaResult:
         limit = _count(payload.get("character_limit"))
         if used is None or not limit:
             return build_unavailable(PROVIDER_ID, "parse-pending")
-        tier = payload.get("tier")
-        plan = tier.strip()[:40] if isinstance(tier, str) and tier.strip() else None
+        plan = normalize_plan(payload.get("tier"))
         window = QuotaWindow(
             label="Monthly characters",
             used_percent=round(min(100.0, used / limit * 100), 2),

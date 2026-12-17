@@ -27,7 +27,7 @@ from datetime import datetime
 from typing import Optional
 
 from .api_keys import amount, get_json
-from .base import QuotaResult, QuotaWindow, build_unavailable
+from .base import QuotaResult, normalize_plan, QuotaWindow, build_unavailable
 from .registry import register
 
 PROVIDER_ID = "mistral"
@@ -116,9 +116,7 @@ def fetch_mistral_quota() -> QuotaResult:
         plan = None
         sub, sub_error = get_json(f"{_BASE}/subscription", secret)
         if not sub_error and isinstance(sub, dict):
-            name = sub.get("plan_name")
-            if isinstance(name, str) and name.strip():
-                plan = name.strip()[:40]
+            plan = normalize_plan(sub.get("plan_name"))
         details.append("Pools are independent allowances; they are not combined")
         return QuotaResult(label=PROVIDER_ID, windows=windows, plan=plan, details=details)
     except Exception:  # noqa: BLE001

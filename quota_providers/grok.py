@@ -392,6 +392,7 @@ def _fetch_grok_rest(cookies: str) -> Optional[QuotaResult]:
 
     if not windows:
         return None
+    # plan stays None on purpose: an inference key exposes no plan field (a management key would, and is out of scope).
     return QuotaResult(label="grok", windows=windows, plan=None, unavailable_reason=None)
 
 

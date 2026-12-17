@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from .api_keys import amount, get_json, resolve_api_key
-from .base import AccountBalance, QuotaResult, build_unavailable
+from .base import PAYG_PLAN, AccountBalance, QuotaResult, build_unavailable
 from .registry import register
 
 _BASE = "https://api.deepinfra.com/payment"
@@ -65,7 +65,7 @@ def fetch_deepinfra_quota() -> QuotaResult:
         if spend is not None:
             details.append(f"Month-to-date spend ({period}): {spend:.2f} USD")
         details.append("Direct API account balance (native credential); model-scoped credits are not included")
-        return QuotaResult(label="deepinfra", details=details,
+        return QuotaResult(label="deepinfra", details=details, plan=PAYG_PLAN,
                            account_balances=[AccountBalance("USD", f"{balance:f}")])
     except Exception:
         return build_unavailable("deepinfra", "fetch-error")

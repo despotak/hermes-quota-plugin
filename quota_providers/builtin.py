@@ -535,6 +535,17 @@ def _open_anthropic_cooldown_locked(token: str) -> None:
     _save_backoff(state)
 
 
+def _anthropic_headers(token: str) -> dict[str, str]:
+    """OAuth bearer + beta headers shared by the usage and profile reads."""
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+        "anthropic-beta": "oauth-2025-04-20",
+        "User-Agent": "hermes-quota-plugin/2.11.0",
+    }
+
+
 def _request_anthropic_usage(
     token: str, *, timeout: float = _ANTHROPIC_TIMEOUT_S
 ) -> tuple[Optional[dict[str, Any]], Optional[str]]:
@@ -574,13 +585,7 @@ def _request_anthropic_usage_locked(
         return None, "rate-limited"
     request = urllib.request.Request(
         _ANTHROPIC_USAGE_URL,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/json",
-            "Content-Type": "application/json",
-            "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "hermes-quota-plugin/2.11.0",
-        },
+        headers=_anthropic_headers(token),
         method="GET",
     )
     try:
@@ -608,6 +613,147 @@ def _request_anthropic_usage_locked(
         return None, "bad-json"
     _store_shared_payload(token, payload, deadline=deadline)
     return payload, None
+
+
+# -- Anthropic plan (GET /api/oauth/profile) -----------------------------------
+# The usage endpoint is heavily rate-limited, so the plan is read from the
+# separate profile endpoint at most once per token per day. The result is kept
+# beside the shared usage payload, keyed by the same token digest (never the
+# token), under the same lock/atomic-write rules. A failure is remembered for
+# a short time so a broken profile call is not retried every refresh; it never
+# touches the usage windows (the plan simply stays unknown).
+_ANTHROPIC_PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
+_ANTHROPIC_PLAN_TTL_S = 24 * 60 * 60
+_ANTHROPIC_PLAN_FAILURE_TTL_S = 60 * 60
+_ANTHROPIC_PLAN_TIMEOUT_S = 5.0
+_ANTHROPIC_PLAN_FILENAME = "quota_anthropic_plan.json"
+_ANTHROPIC_ORG_TYPE_PLANS = {
+    "claude_max": "Max",
+    "claude_pro": "Pro",
+    "claude_team": "Team",
+    "claude_enterprise": "Enterprise",
+}
+
+
+def _anthropic_plan_path() -> str:
+    return os.path.join(os.path.dirname(_backoff_state_path()) or ".", _ANTHROPIC_PLAN_FILENAME)
+
+
+def _parse_anthropic_plan(payload: Any) -> Optional[str]:
+    """Plan label from an ``/api/oauth/profile`` payload; unknown -> None."""
+    if not isinstance(payload, dict):
+        return None
+    org = payload.get("organization")
+    org = org if isinstance(org, dict) else {}
+    account = payload.get("account")
+    account = account if isinstance(account, dict) else {}
+    tier = org.get("rate_limit_tier")
+    tier = tier.lower() if isinstance(tier, str) else ""
+    org_type = org.get("organization_type")
+    plan: Optional[str] = None
+    if tier.endswith("_max_5x"):
+        plan = "Max 5x"
+    elif tier.endswith("_max_20x"):
+        plan = "Max 20x"
+    elif isinstance(org_type, str) and org_type.lower() in _ANTHROPIC_ORG_TYPE_PLANS:
+        plan = _ANTHROPIC_ORG_TYPE_PLANS[org_type.lower()]
+    elif account.get("has_claude_max") is True:
+        plan = "Max"
+    elif account.get("has_claude_pro") is True:
+        plan = "Pro"
+    if plan is None:
+        return None
+    status = org.get("subscription_status")
+    if isinstance(status, str) and status.strip() and status.strip().lower() != "active":
+        clean = re.sub(r"[^a-z0-9_ -]", "", status.strip().lower())[:24]
+        if clean:
+            plan = f"{plan} ({clean})"
+    return plan
+
+
+def _load_cached_plan(token: str) -> tuple[bool, Optional[str]]:
+    """(fresh, plan): fresh=False means the profile must be (re)read."""
+    try:
+        data = _read_anthropic_state(_anthropic_plan_path())
+        entry = data.get(_backoff_key(token)) if isinstance(data, dict) else None
+        if not isinstance(entry, dict):
+            return False, None
+        at = _state_number(entry.get("at"))
+        plan = entry.get("plan")
+        if at is None or not (plan is None or isinstance(plan, str)):
+            return False, None
+        age = time.time() - at
+        ttl = _ANTHROPIC_PLAN_TTL_S if plan else _ANTHROPIC_PLAN_FAILURE_TTL_S
+        if 0 <= age <= ttl:
+            return True, plan
+    except Exception:  # noqa: BLE001 - missing/corrupt state means unread
+        pass
+    return False, None
+
+
+def _store_cached_plan(token: str, plan: Optional[str]) -> None:
+    import tempfile
+
+    tmp = None
+    try:
+        with _anthropic_state_lock(_anthropic_plan_path() + ".lock", time.monotonic() + .25) as acquired:
+            if acquired is not True:
+                return
+            path = _anthropic_plan_path()
+            if not _anthropic_state_writable(path):
+                return
+            try:
+                data = _read_anthropic_state(path)
+            except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            now = time.time()
+            kept: dict[str, Any] = {}
+            for key, entry in data.items():
+                at = _state_number(entry.get("at")) if isinstance(entry, dict) else None
+                if at is not None and 0 <= now - at <= _ANTHROPIC_PLAN_TTL_S:
+                    kept[str(key)] = entry
+            kept[_backoff_key(token)] = {"at": now, "plan": plan}
+            fd, tmp = tempfile.mkstemp(
+                dir=os.path.dirname(path) or ".", prefix=".anthropic_plan.", suffix=".tmp")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(kept, fh)
+            os.replace(tmp, path)
+            tmp = None
+    except Exception:  # noqa: BLE001 - failing to persist must not break a read
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _anthropic_plan(token: str, *, timeout: float = _ANTHROPIC_PLAN_TIMEOUT_S) -> Optional[str]:
+    """Plan for *token*: cached 24h per token, never read during a 429 cooldown.
+
+    Never raises and never affects the usage windows.
+    """
+    try:
+        fresh, plan = _load_cached_plan(token)
+        if fresh:
+            return plan
+        if timeout <= 0 or _anthropic_cooling_down(token):
+            return None
+        request = urllib.request.Request(
+            _ANTHROPIC_PROFILE_URL, headers=_anthropic_headers(token), method="GET")
+        plan = None
+        try:
+            with urlopen_no_redirect(request, timeout=min(timeout, _ANTHROPIC_PLAN_TIMEOUT_S)) as resp:
+                body = resp.read(_MAX_HTTP_BYTES + 1)
+            if len(body) <= _MAX_HTTP_BYTES:
+                plan = _parse_anthropic_plan(json.loads(body))
+        except Exception:  # noqa: BLE001 - plan stays unknown
+            plan = None
+        _store_cached_plan(token, plan)
+        return plan
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _anthropic_usage_payload() -> tuple[Optional[dict[str, Any]], Optional[str]]:
@@ -1164,8 +1310,10 @@ def _claude_account_results(
                 accounts.append(QuotaAccount(id=entry["id"], label=entry["label"],
                                              unavailable_reason="no-data"))
                 continue
-            accounts.append(QuotaAccount(id=entry["id"], label=entry["label"],
-                                         windows=windows, details=details))
+            accounts.append(QuotaAccount(
+                id=entry["id"], label=entry["label"],
+                plan=_anthropic_plan(token, timeout=deadline.slice(_ANTHROPIC_PLAN_TIMEOUT_S)),
+                windows=windows, details=details))
             continue
         account_dir = Path(entry["config_dir"]).expanduser()
         canonical = _canonical_dir(account_dir)
@@ -1201,7 +1349,8 @@ def _claude_account_results(
                                          unavailable_reason="no-data"))
             continue
         accounts.append(QuotaAccount(id=entry["id"], label=entry["label"],
-                                     plan=_claude_subscription_type(str(account_dir)),
+                                     plan=(_anthropic_plan(token, timeout=deadline.slice(_ANTHROPIC_PLAN_TIMEOUT_S))
+                                           or _claude_subscription_type(str(account_dir))),
                                      windows=windows, details=details))
     if overflow:
         accounts.append(QuotaAccount(
@@ -1213,7 +1362,7 @@ def _claude_account_results(
 
 
 def _fetch_anthropic_single() -> QuotaResult:
-    """Fetch and parse Anthropic's usage payload in one network request."""
+    """Fetch and parse Anthropic's usage payload (plus a cached daily plan read)."""
     try:
         payload, reason = _anthropic_usage_payload()
     except ImportError:
@@ -1229,7 +1378,7 @@ def _fetch_anthropic_single() -> QuotaResult:
     return QuotaResult(
         label="anthropic",
         windows=windows,
-        plan=None,
+        plan=_anthropic_plan(token) if (token := _core_anthropic_token()) else None,
         unavailable_reason=None,
         details=details,
     )
@@ -1253,7 +1402,9 @@ def _fetch_anthropic_multi(entries: list[dict[str, Any]]) -> QuotaResult:
         else:
             windows, details = _parse_anthropic_usage(payload)
             if windows or details:
-                primary = QuotaResult(label="anthropic", windows=windows, details=details)
+                primary = QuotaResult(
+                    label="anthropic", windows=windows, details=details,
+                    plan=_anthropic_plan(token, timeout=deadline.slice(_ANTHROPIC_PLAN_TIMEOUT_S)))
             else:
                 primary_reason = "no-data"
 
