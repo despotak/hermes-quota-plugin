@@ -286,6 +286,55 @@ function isProviderEnabled(pid) {
 	return !disabled.includes(pid);
 }
 
+// Pinned providers (persisted). Non-empty = the status bar shows ONLY these;
+// everything else stays in the popover and pane. Empty = every enabled provider.
+const PINNED_PROVIDERS_KEY = "pinnedProviders";
+const pinnedProvidersAtom = atom([]);
+
+function applyStoredPinnedProviders() {
+	try {
+		const v = CTX.storage.get(PINNED_PROVIDERS_KEY);
+		pinnedProvidersAtom.set(Array.isArray(v) ? v.filter((x) => typeof x === "string") : []);
+	} catch {
+		/* noop */
+	}
+}
+
+function setPinnedProviders(list) {
+	setStored(PINNED_PROVIDERS_KEY, list, pinnedProvidersAtom);
+}
+
+// Status-bar density. The bar is one clipped 20px line, so chips step down as
+// their count grows: <=3 full, 4-6 compact, >=7 meter. A narrow window steps
+// down one more level. Width is read from window.innerWidth, not a
+// ResizeObserver: the host slot sizes to its content and clips overflow, so the
+// chip container's own width never reveals how much room is really available.
+const DENSITY_LEVELS = ["full", "compact", "meter"];
+const STATUSBAR_NARROW_PX = 1100;
+
+function statusDensity(count, narrow = false) {
+	const base = count <= 3 ? 0 : count <= 6 ? 1 : 2;
+	return DENSITY_LEVELS[Math.min(2, base + (narrow ? 1 : 0))];
+}
+
+function useNarrowWindow() {
+	const read = () => (typeof window === "object" && window && window.innerWidth ? window.innerWidth : Infinity);
+	const [width, setWidth] = useState(read);
+	useEffect(() => {
+		if (typeof window !== "object" || !window || !window.addEventListener) return undefined;
+		const onResize = () => setWidth(read());
+		onResize();
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+	return width < STATUSBAR_NARROW_PX;
+}
+
+// Drop the percent sign (any locale's spelling) for the compact levels.
+function bareValue(text) {
+	return String(text).replace(/[\s\u00a0\u202f]*[%٪]/g, "");
+}
+
 // Surface toggles: status bar on by default; docked pane off by default.
 const SHOW_STATUSBAR_KEY = "showStatusBar";
 const SHOW_STATUSBAR_DEFAULT = true;
@@ -407,6 +456,7 @@ function applyStoredAll() {
 	applyStoredPaneDetail();
 	applyStoredRefreshInterval();
 	applyStoredDisabledProviders();
+	applyStoredPinnedProviders();
 	applyStoredMonitor();
 }
 
@@ -724,7 +774,7 @@ function balanceFractionDigits(raw) {
 	return Math.min(Math.max(2, raw.length - dot - 1), 20);
 }
 
-function balanceText(balance, locale) {
+function balanceText(balance, locale, compact = false) {
 	// `.map(balanceText)` passes an index here: only a real tag overrides.
 	if (typeof locale !== "string" && !Array.isArray(locale)) locale = intlTag();
 	const raw = String(balance.total_balance).trim();
@@ -790,7 +840,7 @@ function balanceText(balance, locale) {
 			const sign = raw.startsWith("-") ? "-" : "";
 			formatted = `$${sign}${grouped}.${shownFraction}`;
 		}
-		return `${formatted} ${currency}`;
+		return compact ? formatted : `${formatted} ${currency}`;
 	}
 	const n = Number(raw);
 	const format = (value) => new Intl.NumberFormat(locale, {
@@ -801,7 +851,7 @@ function balanceText(balance, locale) {
 	// Past Intl's precision ceiling the reported value is shown verbatim rather
 	// than a rounded zero.
 	if (n !== 0 && money === format(0)) return `${raw} ${balance.currency}`;
-	return `${money} ${balance.currency}`;
+	return compact ? money : `${money} ${balance.currency}`;
 }
 
 function providerTone(provider) {
@@ -1608,7 +1658,7 @@ function codexAccountsTip(provider, special) {
 	return lines.join("\n");
 }
 
-function ProviderChip({ pid, provider, alert = null, special = null }) {
+function ProviderChip({ pid, provider, alert = null, special = null, density = "full" }) {
 	const nowMs = useNow();
 	const cachedRemaining = provider?.display_stale ? provider.display_cached_remaining : provider?.display_remaining;
 	const r = provider && provider.unavailable_reason ? null : provider?.display_accounts ? cachedRemaining : worstWindow(provider);
@@ -1620,16 +1670,23 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 	const dot = toneColor(tone);
 	const label = providerDisplayName(pid, provider);
 	const tip = makeProviderTip(pid, provider, special);
+	const meter = density === "meter";
+	const compact = density === "compact";
+	// `value` stays complete (aria-label); only the visible text is shortened.
+	const balanceOnly = !provider?.display_accounts && !provider?.unavailable_reason && r == null && facts.balances.length > 0;
+	const visibleValue = compact ? (balanceOnly ? facts.balances.map((b) => balanceText(b, undefined, true)).join(" · ") : bareValue(value)) : value;
 	const button = jsxs(
 		"button",
 		{
 			type: "button",
 			"aria-label": `${label} ${value}${staleValue ? ` · ${tr("stale")}` : ""}${chipAlertAria(alert)} · ${tr("chipQuotaOpen")}`,
+			"data-density": density,
 			className: cn(
 				"qm-sb-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem]",
 				"text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground transition-colors",
 			),
-			style: CHIP_NOWRAP,
+			// Inline (not utility classes): the host's Tailwind sheet is prebuilt.
+			style: density === "full" ? CHIP_NOWRAP : { ...CHIP_NOWRAP, gap: 3, padding: compact ? "0 4px" : "0 3px" },
 			children: [
 				// A percentage gets Agent Bar's mini ring; balance/availability-only
 				// providers keep the plain dot.
@@ -1648,11 +1705,13 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 					: r != null
 					? jsx(Ring, { value: r, tone, size: 13, stroke: 2, label: fmtPct(r), timeRemaining: providerTimeRemaining(provider, pid, r, nowMs) })
 					: jsx("span", { className: "inline-block h-1.5 w-1.5 rounded-full", style: { background: dot } }),
-				jsx("span", { children: label }),
-				jsx("span", { className: "tabular-nums", style: staleValue ? { textDecoration: "line-through" } : undefined, children: value }),
+				// Meter: short monogram only; the full name and value live in the
+				// aria-label above and the hover tip.
+				jsx("span", { "data-chip-name": meter ? "mono" : "full", children: meter ? providerMeta(pid).mono : label }),
+				...(meter ? [] : [jsx("span", { className: "tabular-nums", style: staleValue ? { textDecoration: "line-through" } : undefined, children: compact ? visibleValue : value })]),
 				// Layout A: other saved Codex accounts are counted, never hidden;
 				// all of them stay reachable from the quota popover.
-				...(provider?.display_accounts?.length > 1
+				...(!meter && provider?.display_accounts?.length > 1
 					? [jsx("span", { "data-chip-more": provider.display_accounts.length - 1, style: { color: "var(--ui-text-quaternary)" }, children: `+${provider.display_accounts.length - 1}` }, "more")]
 					: []),
 				// No alert -> no child at all: a plain chip keeps exactly
@@ -1683,7 +1742,7 @@ function limitingWindow(pid, provider) {
 // and remaining value, and an explicit "+N" for the other saved accounts.
 // Every account stays reachable from the quota popover; nothing is selected.
 // The cell never wraps — it stays a single compact line.
-function ProviderGroupChip({ base, entries, alert = null, special }) {
+function ProviderGroupChip({ base, entries, alert = null, special, density = "full" }) {
 	const name = providerMeta(base).name;
 	const baseTip = providerGroupTip(entries);
 	const tip = special ? `${baseTip}\n\n${specialTipLines(special).join("\n")}` : baseTip;
@@ -1698,16 +1757,20 @@ function ProviderGroupChip({ base, entries, alert = null, special }) {
 	const more = entries.length - 1;
 	const value = limit ? fmtPct(limit.r) : tr("valueUnknown");
 	const summary = limit ? `${limit.account} · ${limit.label} ${value}` : value;
+	const meter = density === "meter";
+	const compact = density === "compact";
+	const full = density === "full";
 	const button = jsxs(
 		"button",
 		{
 			type: "button",
 			"aria-label": `${name} · ${summary} · +${more}${chipAlertAria(alert)} · ${tr("chipQuotaOpen")}`,
+			"data-density": density,
 			className: cn(
 				"qm-sb-chip inline-flex h-full items-center gap-1 whitespace-nowrap px-1.5 text-[0.6875rem]",
 				"text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground transition-colors",
 			),
-			style: CHIP_NOWRAP,
+			style: full ? CHIP_NOWRAP : { ...CHIP_NOWRAP, gap: 3, padding: compact ? "0 4px" : "0 3px" },
 			children: [
 				...entries.map(([pid, provider], index) =>
 					jsx("span", {
@@ -1715,13 +1778,13 @@ function ProviderGroupChip({ base, entries, alert = null, special }) {
 						style: { background: toneColor(providerTone(provider)) },
 					}, `${pid}-light-${index}`),
 				),
-				jsx("span", { children: name }, "name"),
-				limit
+				jsx("span", { "data-chip-name": meter ? "mono" : "full", children: meter ? providerMeta(base).mono : name }, "name"),
+				full && limit
 					? jsx("span", { "data-chip-account": limit.account, style: { ...UI.ellipsis, maxWidth: 96, color: "var(--ui-text-secondary)" }, children: limit.account }, "account")
 					: null,
-				limit ? jsx("span", { "data-chip-window": limit.label, children: limit.label }, "window") : null,
-				jsx("span", { className: "tabular-nums", children: value }, "value"),
-				jsx("span", { "data-chip-more": more, style: { color: "var(--ui-text-quaternary)" }, children: `+${more}` }, "more"),
+				full && limit ? jsx("span", { "data-chip-window": limit.label, children: limit.label }, "window") : null,
+				meter ? null : jsx("span", { className: "tabular-nums", children: compact ? bareValue(value) : value }, "value"),
+				meter ? null : jsx("span", { "data-chip-more": more, style: { color: "var(--ui-text-quaternary)" }, children: `+${more}` }, "more"),
 				// The cell owns every sibling's countdown/forecast: the merged
 				// alert uses the fullest reset and the earliest fill, exactly
 				// like worst mode, so no card's warning is lost in the merge.
@@ -1811,6 +1874,8 @@ function StatusBar() {
 	noteDataTimeZone(data);
 	const stale = useCodexStale(data, isError || isPlaceholderData);
 	const alerts = useQuotaChipAlerts();
+	const pinned = useValue(pinnedProvidersAtom);
+	const narrow = useNarrowWindow();
 	if (!showStatusBar) return null;
 	if (mode === "worst") return jsx(QuotaChipWithBar, {});
 	if (!data || !data.providers)
@@ -1822,13 +1887,20 @@ function StatusBar() {
 		.filter(([pid]) => (!isError || pid === "openai-codex") && isProviderEnabled(pid))
 		.filter(([, p]) => p?.display_accounts || isConfigured(p) || isNoData(p));
 	if (entries.length === 0) return jsx(StatusDot, { tone: "muted" });
+	// Pins narrow the bar to the chosen providers. A pin set that matches
+	// nothing visible (all pinned providers disabled/unconfigured) falls back
+	// to every enabled provider rather than leaving the bar empty.
+	const pinnedEntries = pinned.length ? entries.filter(([pid]) => pinned.includes(pid)) : entries;
+	const shown = pinnedEntries.length ? pinnedEntries : entries;
 	// Provider-level Codex announcement, surfaced once in the hover tip.
 	const special = codexSpecial(data);
 	// Sibling rows of one provider merge into a single cell (one light per
 	// card plus the base name); a lone row keeps the original chip unchanged.
-	const groups = statusGroups(entries);
+	const groups = statusGroups(shown);
+	const density = statusDensity(groups.length, narrow);
 	return jsx("span", {
 		className: "inline-flex h-full items-center",
+		"data-density": density,
 		children: groups.map((group) =>
 			group.entries.length >= 2
 				? jsx(ProviderGroupChip, {
@@ -1838,6 +1910,7 @@ function StatusBar() {
 						// fullest reset and the earliest fill instead of dropping them.
 						alert: mergeChipAlerts(group.entries.map(([pid, p]) => alerts(pid, p))),
 						special: group.base === "openai-codex" ? special : null,
+						density,
 						key: group.base,
 					})
 				: jsx(ProviderChip, {
@@ -1845,6 +1918,7 @@ function StatusBar() {
 						provider: group.entries[0][1],
 						alert: alerts(group.entries[0][0], group.entries[0][1]),
 						special: group.entries[0][0] === "openai-codex" ? special : null,
+						density,
 						key: group.entries[0][0],
 					}),
 		),
@@ -2627,6 +2701,7 @@ function DisabledProvidersControl() {
 	// Formatters follow the payload's configured timezone.
 	noteDataTimeZone(data);
 	const disabled = useValue(disabledProvidersAtom);
+	const pinned = useValue(pinnedProvidersAtom);
 	const allProviders =
 		data && data.providers ? Object.entries(data.providers) : [];
 	if (allProviders.length === 0) return null;
@@ -2638,7 +2713,8 @@ function DisabledProvidersControl() {
 			style: { display: "flex", flexWrap: "wrap", gap: 6, padding: "6px 0 10px" },
 			children: allProviders.map(([pid, p]) => {
 				const enabled = !disabled.includes(pid);
-				return jsx(
+				const isPinned = pinned.includes(pid);
+				const pill = jsx(
 					"button",
 					{
 						type: "button",
@@ -2667,8 +2743,28 @@ function DisabledProvidersControl() {
 							],
 						}),
 					},
-					pid,
+					"toggle",
 				);
+				// Small pin next to each enabled provider: pinned ones are the only
+				// chips the status bar shows (none pinned = all enabled).
+				return jsxs("span", {
+					style: { display: "inline-flex", alignItems: "center", gap: 2 },
+					children: [
+						pill,
+						enabled
+							? jsx("button", {
+									type: "button",
+									"aria-pressed": isPinned,
+									"aria-label": `${providerDisplayName(pid, p)} · ${isPinned ? t("unpinTooltip") : t("pinTooltip")}`,
+									title: isPinned ? t("unpinTooltip") : t("pinTooltip"),
+									className: "inline-flex items-center justify-center rounded-full text-xs transition-colors hover:bg-(--chrome-action-hover)",
+									style: { width: 22, height: 22, color: isPinned ? "var(--ui-accent)" : "var(--ui-text-quaternary)" },
+									onClick: () => setPinnedProviders(isPinned ? pinned.filter((x) => x !== pid) : [...pinned, pid]),
+									children: isPinned ? "★" : "☆",
+								}, "pin")
+							: null,
+					],
+				}, pid);
 			}),
 		}),
 	});
@@ -7430,6 +7526,8 @@ const I18N_EN = {
 	disabledProvidersLabel: "Enabled providers",
 	disableTooltip: "Disable this provider",
 	enableTooltip: "Enable this provider",
+	pinTooltip: "Pin to status bar",
+	unpinTooltip: "Unpin from status bar",
 
 	// ---- agent monitor ----
 	tab_quota: "Quota",
@@ -7874,6 +7972,8 @@ const I18N_TR = {
 	disabledProvidersLabel: "Açık sağlayıcılar",
 	disableTooltip: "Bu sağlayıcıyı kapat",
 	enableTooltip: "Bu sağlayıcıyı aç",
+	pinTooltip: "Durum çubuğuna sabitle",
+	unpinTooltip: "Durum çubuğundan kaldır",
 
 	tab_quota: "Kota",
 	tab_live: "Canlı",
@@ -8339,6 +8439,8 @@ const I18N_DE = {
 	disabledProvidersLabel: "Aktive Anbieter",
 	disableTooltip: "Diesen Anbieter deaktivieren",
 	enableTooltip: "Diesen Anbieter aktivieren",
+	pinTooltip: "An Statusleiste anheften",
+	unpinTooltip: "Von Statusleiste lösen",
 
 	tab_quota: "Kontingent",
 	tab_live: "Live",
@@ -8782,6 +8884,8 @@ const I18N_ES = {
 	disabledProvidersLabel: "Proveedores activos",
 	disableTooltip: "Desactivar este proveedor",
 	enableTooltip: "Activar este proveedor",
+	pinTooltip: "Fijar en la barra de estado",
+	unpinTooltip: "Quitar de la barra de estado",
 
 	tab_quota: "Cuota",
 	tab_live: "En vivo",
@@ -9225,6 +9329,8 @@ const I18N_FR = {
 	disabledProvidersLabel: "Fournisseurs activés",
 	disableTooltip: "Désactiver ce fournisseur",
 	enableTooltip: "Activer ce fournisseur",
+	pinTooltip: "Épingler à la barre d'état",
+	unpinTooltip: "Désépingler de la barre d'état",
 
 	tab_quota: "Quota",
 	tab_live: "En direct",
@@ -9668,6 +9774,8 @@ const I18N_RU = {
 	disabledProvidersLabel: "Включённые провайдеры",
 	disableTooltip: "Отключить этого провайдера",
 	enableTooltip: "Включить этого провайдера",
+	pinTooltip: "Закрепить в статус-баре",
+	unpinTooltip: "Открепить от статус-бара",
 
 	tab_quota: "Квоты",
 	tab_live: "Сейчас",
@@ -10111,6 +10219,8 @@ const I18N_JA = {
 	disabledProvidersLabel: "有効なプロバイダー",
 	disableTooltip: "このプロバイダーを無効にする",
 	enableTooltip: "このプロバイダーを有効にする",
+	pinTooltip: "ステータスバーに固定",
+	unpinTooltip: "ステータスバーから固定解除",
 
 	tab_quota: "クォータ",
 	tab_live: "ライブ",
@@ -10554,6 +10664,8 @@ const I18N_ZH = {
 	disabledProvidersLabel: "已启用的提供方",
 	disableTooltip: "停用此提供方",
 	enableTooltip: "启用此提供方",
+	pinTooltip: "固定到状态栏",
+	unpinTooltip: "从状态栏取消固定",
 
 	tab_quota: "额度",
 	tab_live: "实时",
@@ -10997,6 +11109,8 @@ const I18N_ZH_HANT = {
 	disabledProvidersLabel: "已啟用的提供方",
 	disableTooltip: "停用此提供方",
 	enableTooltip: "啟用此提供方",
+	pinTooltip: "固定到狀態列",
+	unpinTooltip: "從狀態列取消固定",
 
 	tab_quota: "額度",
 	tab_live: "即時",
@@ -11440,6 +11554,8 @@ const I18N_AR = {
 	disabledProvidersLabel: "المزوّدون المفعّلون",
 	disableTooltip: "تعطيل هذا المزوّد",
 	enableTooltip: "تفعيل هذا المزوّد",
+	pinTooltip: "تثبيت في شريط الحالة",
+	unpinTooltip: "إلغاء التثبيت من شريط الحالة",
 
 	tab_quota: "الحصة",
 	tab_live: "مباشر",

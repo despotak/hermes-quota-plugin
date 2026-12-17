@@ -36,7 +36,7 @@ function renderWidget(options = {}) {
   vm.createContext(context);
   vm.runInContext(source + '\nplugin.register(TEST_CTX); paneDetailAtom.set(TEST_MODE);', Object.assign(context, {
     TEST_MODE: options.mode || 'dense',
-    TEST_CTX: {storage: {get: () => undefined}, os: {openExternal: async url => { openedExternal.push(url); return true; }}, i18n: {register: v => {translations = v.en;}}, register: () => () => {}},
+    TEST_CTX: {storage: {get: key => (options.storage || {})[key]}, os: {openExternal: async url => { openedExternal.push(url); return true; }}, i18n: {register: v => {translations = v.en;}}, register: () => () => {}},
   }));
   vm.runInContext('statusbarModeAtom.set(TEST_STATUS_MODE); disabledProvidersAtom.set(TEST_DISABLED);', Object.assign(context, { TEST_STATUS_MODE: options.statusMode || 'all', TEST_DISABLED: options.disabled || [] }));
   context.PROVIDER = options.provider;
