@@ -12,6 +12,7 @@
 | `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; see below |
 | `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage |
 | `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage |
+| `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier`, and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `opencode-go` | API key | See the OpenCode note below |
 | `zai` | Z.ai API key | GLM Coding Plan Session, Weekly and web-tools windows |
 | `commandcode` | Command Code CLI `~/.commandcode/auth.json`, then Hermes `commandcode` API-key auth | 5h, Weekly, and a known-plan Cycle window |

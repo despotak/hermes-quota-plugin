@@ -26,15 +26,17 @@ def resolve_api_key(provider: str):
 urlopen = urlopen_no_redirect
 
 
-def get_json(url: str, secret: str, timeout: float | None = None):
+def get_json(url: str, secret: str, timeout: float | None = None, key_header: str | None = None):
     """Return (payload, safe reason); never expose response/error text.
 
     *timeout* defaults to 7 s when omitted, which preserves backward
     compatibility for all existing callers.  Pass ``deadline.slice(cap)``
-    when budget enforcement is needed.
+    when budget enforcement is needed.  *key_header* sends the secret raw in
+    that header (e.g. ``xi-api-key``) instead of as a Bearer token.
     """
     try:
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {secret}", "Accept": "application/json"})
+        auth = {key_header: secret} if key_header else {"Authorization": f"Bearer {secret}"}
+        req = urllib.request.Request(url, headers={**auth, "Accept": "application/json"})
         with urlopen(req, timeout=timeout if timeout is not None else 7) as response:
             body = response.read(1024 * 1024 + 1)
         if len(body) > 1024 * 1024:
