@@ -56,6 +56,7 @@ STATUS_PAGES: dict[str, dict[str, Any]] = {
     },
     "elevenlabs": {"name": "ElevenLabs", "url": "https://status.elevenlabs.io"},
     "mistral": {"name": "Mistral", "url": "https://status.mistral.ai"},
+    "groq": {"name": "Groq", "url": "https://groqstatus.com"},
 }
 
 INDICATORS = ("none", "minor", "major", "critical")

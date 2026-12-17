@@ -26,19 +26,24 @@ def resolve_api_key(provider: str):
 urlopen = urlopen_no_redirect
 
 
-def get_json(url: str, secret: str, timeout: float | None = None, key_header: str | None = None):
+def get_json(url: str, secret: str, timeout: float | None = None, key_header: str | None = None,
+             headers_out: dict | None = None):
     """Return (payload, safe reason); never expose response/error text.
 
     *timeout* defaults to 7 s when omitted, which preserves backward
     compatibility for all existing callers.  Pass ``deadline.slice(cap)``
     when budget enforcement is needed.  *key_header* sends the secret raw in
     that header (e.g. ``xi-api-key``) instead of as a Bearer token.
+    *headers_out*, when a dict, receives the response headers (lower-cased
+    names) on a successful read; the return shape is unchanged.
     """
     try:
         auth = {key_header: secret} if key_header else {"Authorization": f"Bearer {secret}"}
         req = urllib.request.Request(url, headers={**auth, "Accept": "application/json"})
         with urlopen(req, timeout=timeout if timeout is not None else 7) as response:
             body = response.read(1024 * 1024 + 1)
+            if headers_out is not None:
+                headers_out.update({k.lower(): v for k, v in response.headers.items()})
         if len(body) > 1024 * 1024:
             return None, "response-too-large"
         try:

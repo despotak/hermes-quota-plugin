@@ -12,6 +12,7 @@
 | `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; plan `Free tier` / `Pay-as-you-go` from the native key's `is_free_tier` (absent: no plan); see below |
 | `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
 | `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
+| `groq` | Hermes `groq` credential if the core knows it, else `GROQ_API_KEY` | `Daily requests` window (used %, reset) from the `x-ratelimit-*-requests` headers of a free `GET /openai/v1/models`; tokens-per-minute is a detail line; plan not shown (no header names the tier); no balances |
 | `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription` (`FREE` is shown as `Free`); no balances |
 | `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier` (`free` is shown as `Free`), and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `nano-gpt` | `NANOGPT_API_KEY` via Hermes profile-aware credential lookup | Weekly/daily token and daily image quotas when configured, provider reset times, and separate prepaid USD balance |
@@ -297,6 +298,22 @@ owed and is shown unclamped. Month-to-date spend is the current month's
 `total_cost` (reported in cents) and appears as a detail line; if only the usage
 call fails, the balance is still shown. Model-scoped credits are not included,
 and no percentage is invented.
+
+### Groq
+
+Groq has no balance endpoint, but every response carries `x-ratelimit-*`
+headers. The plugin sends one `GET https://api.groq.com/openai/v1/models` (no
+tokens spent) and reads them with `get_json(..., headers_out=...)`. The
+credential is Hermes' `groq` provider when the core knows it, else the
+`GROQ_API_KEY` environment variable.
+
+`x-ratelimit-limit/remaining/reset-requests` (per day) become the
+`Daily requests` window; `reset_at` is now plus the Go-style reset duration
+(`2m59.56s`, `1h2m3s`, `250ms`). The per-minute token bucket is almost always
+near 100 % and refills in seconds, so it is shown as a detail line, not a
+window. If `/models` does not return the request headers the provider reports
+`parse-pending`; it never makes a metered chat call to find out. The plan is
+left unset because no header names the tier.
 
 ### Mistral
 
