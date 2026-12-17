@@ -61,6 +61,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "kimi": {"hermes": "kimi-coding", "settings": PROVIDERS_KEYS_PATH},
     "zai": {"hermes": "zai", "settings": PROVIDERS_KEYS_PATH},
     "deepseek": {"hermes": "deepseek", "settings": PROVIDERS_KEYS_PATH},
+    "deepinfra": {"hermes": "deepinfra", "settings": PROVIDERS_KEYS_PATH},
     "minimax": {"hermes": "minimax", "settings": PROVIDERS_KEYS_PATH},
     "opencode-go": {"hermes": "opencode-go", "settings": PROVIDERS_KEYS_PATH},
     "commandcode": {"hermes": "commandcode", "settings": PROVIDERS_KEYS_PATH},

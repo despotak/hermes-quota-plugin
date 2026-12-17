@@ -51,6 +51,7 @@ _PROVIDER_NAMES = {
     "nous": "Nous Portal",
     "openrouter": "OpenRouter",
     "deepseek": "DeepSeek",
+    "deepinfra": "DeepInfra",
     "experientiallabs": "Experiential Labs",
     "gemini": "Google Gemini",
     "kimi": "Kimi / Moonshot",
