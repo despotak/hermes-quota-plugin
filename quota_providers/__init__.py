@@ -39,6 +39,7 @@ from . import ollama  # noqa: F401
 from . import alibaba_token_plan  # noqa: F401
 from . import nanogpt  # noqa: F401
 from . import kiro  # noqa: F401
+from . import chutes  # noqa: F401
 
 __all__ = [
     "PROVIDER_FETCHERS",

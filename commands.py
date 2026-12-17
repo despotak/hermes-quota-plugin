@@ -53,6 +53,7 @@ _PROVIDER_NAMES = {
     "deepseek": "DeepSeek",
     "deepinfra": "DeepInfra",
     "mistral": "Mistral AI",
+    "chutes": "Chutes AI",
     "elevenlabs": "ElevenLabs",
     "nano-gpt": "NanoGPT",
     "experientiallabs": "Experiential Labs",

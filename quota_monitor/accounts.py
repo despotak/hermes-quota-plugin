@@ -72,6 +72,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "grok": {"external_tool": "browser", "optin": "plugins.entries.quota.settings.grokEnabled"},
     "antigravity": {"external_tool": "Antigravity", "optin": "plugins.entries.quota.settings.antigravityEnabled"},
     "mistral": {"hermes": "mistral-ai", "settings": PROVIDERS_KEYS_PATH},
+    "chutes": {"hermes": "chutes", "env": "CHUTES_API_KEY", "settings": "/settings?tab=keys&key=CHUTES_API_KEY"},
     "elevenlabs": {"env": "ELEVENLABS_API_KEY", "settings": "/settings?tab=keys&key=ELEVENLABS_API_KEY"},
     "experientiallabs": {"env": "EXPLABS_API_KEY", "settings": "/settings?tab=keys&key=EXPLABS_API_KEY"},
 }
