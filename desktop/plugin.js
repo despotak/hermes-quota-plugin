@@ -651,6 +651,34 @@ function asProvider(value) {
 	return value && typeof value === "object" && !Array.isArray(value) ? value : null;
 }
 
+// Which ring a window belongs on: "short" for the rolling session window
+// (Anthropic "Current session", Codex "Session"), "long" for the weekly or
+// longer budget (incl. model-scoped weeks like "Fable week"). Labels are the
+// only horizon a cache row carries; anything unrecognised ranks in neither.
+function windowHorizon(w) {
+	const label = w && typeof w.label === "string" ? w.label : "";
+	if (/week|month|7[\s-]?d|30[\s-]?d/i.test(label)) return "long";
+	if (/session|hour|5[\s-]?h|daily|day|minute/i.test(label)) return "short";
+	return null;
+}
+
+// The two concentric rings of a status-bar chip: the tightest short window
+// and the tightest long one. Null unless BOTH horizons are known, so a
+// provider with one window (or only balances) keeps the single ring.
+function ringPair(provider) {
+	if (!provider || provider.unavailable_reason) return null;
+	let short = null;
+	let long = null;
+	for (const w of asWindowList(provider.windows)) {
+		const r = remainingPct(w);
+		const h = windowHorizon(w);
+		if (r == null || !h) continue;
+		if (h === "short" && (short == null || r < short)) short = r;
+		if (h === "long" && (long == null || r < long)) long = r;
+	}
+	return short != null && long != null ? { short, long } : null;
+}
+
 function worstWindow(provider) {
 	let worst = null;
 	for (const w of asWindowList(provider && provider.windows)) {
@@ -1561,6 +1589,7 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 	const cachedRemaining = provider?.display_stale ? provider.display_cached_remaining : provider?.display_remaining;
 	const r = provider && provider.unavailable_reason ? null : provider?.display_accounts ? cachedRemaining : worstWindow(provider);
 	const staleValue = Boolean(provider?.display_accounts && provider.display_stale && r != null);
+	const pair = ringPair(provider);
 	const facts = accountFacts(provider);
 	const value = provider?.display_accounts ? codexValue(r) : provider && provider.unavailable_reason ? tr("valueUnavailable") : r != null ? fmtPct(r) : facts.balances.length ? facts.balances.map((b) => balanceText(b)).join(" · ") : facts.available === true ? tr("valueAvailable") : facts.available === false ? tr("valueUnavailable") : "—";
 	const tone = provider?.display_accounts ? (provider.display_stale ? "muted" : toneForRemaining(r)) : providerTone(provider);
@@ -1580,7 +1609,12 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 			children: [
 				// A percentage gets Agent Bar's mini ring; balance/availability-only
 				// providers keep the plain dot.
-				r != null
+				// Session + weekly windows get two concentric rings (outer =
+				// session, inner = week) so the chip shows WHICH budget is
+				// tight; the number beside it stays the worst of the two.
+				pair && !staleValue
+					? jsx(DualRing, { outer: pair.short, inner: pair.long, label: `${tr("ringSession")} ${fmtPct(pair.short)} · ${tr("ringWeek")} ${fmtPct(pair.long)}` })
+					: r != null
 					? jsx(Ring, { value: r, tone, size: 13, stroke: 2, label: fmtPct(r) })
 					: jsx("span", { className: "inline-block h-1.5 w-1.5 rounded-full", style: { background: dot } }),
 				jsx("span", { children: label }),
@@ -1862,6 +1896,49 @@ function Pill({ color = "var(--ui-text-tertiary)", dot = false, halo = false, ti
 			background: tint(color, 14),
 		},
 		children: [dot ? jsx(Dot, { color, size: 5, halo }) : null, children],
+	});
+}
+
+/**
+ * Two concentric donut arcs for the status bar: the outer one is the short
+ * (session) window, the inner one the long (weekly) window, each tinted by its
+ * own remaining share. Same geometry rules as Ring: share LEFT, -90deg start.
+ */
+function DualRing({ outer, inner, size = 15, stroke = 1.75, gap = 1, label }) {
+	const mid = size / 2;
+	const rOuter = (size - stroke) / 2;
+	const rInner = rOuter - stroke - gap;
+	const arc = (r, value, key) => {
+		const pct = value == null ? 0 : Math.max(0, Math.min(100, value));
+		const c = 2 * Math.PI * r;
+		return [
+			jsx("circle", { cx: mid, cy: mid, r, fill: "none", stroke: "var(--ui-stroke-secondary)", strokeWidth: stroke }, `${key}-track`),
+			pct > 0
+				? jsx("circle", {
+						cx: mid,
+						cy: mid,
+						r,
+						fill: "none",
+						stroke: toneColor(toneForRemaining(value)),
+						strokeWidth: stroke,
+						strokeLinecap: "round",
+						strokeDasharray: `${((pct / 100) * c).toFixed(2)} ${c.toFixed(2)}`,
+					}, `${key}-arc`)
+				: null,
+		];
+	};
+	return jsx("div", {
+		role: "img",
+		"aria-label": label,
+		"data-ring-pair": `${outer}/${inner}`,
+		style: { position: "relative", width: size, height: size, flexShrink: 0 },
+		children: jsxs("svg", {
+			width: size,
+			height: size,
+			viewBox: `0 0 ${size} ${size}`,
+			style: { display: "block", transform: "rotate(-90deg)" },
+			children: [...arc(rOuter, outer, "outer"), ...arc(rInner, inner, "inner")],
+		}),
 	});
 }
 
@@ -7460,6 +7537,8 @@ const I18N_EN = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Click for the session list",
 	chipQuotaOpen: "Click for the quota card (links to the Quota pane)",
+	ringSession: "Session",
+	ringWeek: "Week",
 	chipCostOpen: "Click for spend details",
 	chipFullIn: (span) => `full ~${span}`,
 	cardOpenLive: "Open Live",
@@ -7900,6 +7979,8 @@ const I18N_TR = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Oturum listesi için tıkla",
 	chipQuotaOpen: "Kota kartı için tıkla (Kota paneline bağlantı içerir)",
+	ringSession: "Oturum",
+	ringWeek: "Hafta",
 	chipCostOpen: "Harcama ayrıntıları için tıkla",
 	chipFullIn: (span) => `dolu ~${span}`,
 	cardOpenLive: "Canlı'yı aç",
@@ -8362,6 +8443,8 @@ const I18N_DE = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Klicken für die Session-Liste",
 	chipQuotaOpen: "Klicken für die Kontingent-Karte (mit Link zum Kontingent-Panel)",
+	ringSession: "Sitzung",
+	ringWeek: "Woche",
 	chipCostOpen: "Klicken für Ausgabendetails",
 	chipFullIn: (span) => `voll ~${span}`,
 	cardOpenLive: "Live öffnen",
@@ -8802,6 +8885,8 @@ const I18N_ES = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Haz clic para ver la lista de sesiones",
 	chipQuotaOpen: "Haz clic para ver la tarjeta de cuota (enlaza al panel Cuota)",
+	ringSession: "Sesión",
+	ringWeek: "Semana",
 	chipCostOpen: "Haz clic para ver el detalle de gasto",
 	chipFullIn: (span) => `lleno ~${span}`,
 	cardOpenLive: "Abrir En vivo",
@@ -9242,6 +9327,8 @@ const I18N_FR = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Cliquez pour la liste des sessions",
 	chipQuotaOpen: "Cliquez pour la carte de quota (lien vers le panneau Quota)",
+	ringSession: "Session",
+	ringWeek: "Semaine",
 	chipCostOpen: "Cliquez pour le détail des dépenses",
 	chipFullIn: (span) => `plein ~${span}`,
 	cardOpenLive: "Ouvrir En direct",
@@ -9682,6 +9769,8 @@ const I18N_RU = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "Нажмите, чтобы увидеть список сеансов",
 	chipQuotaOpen: "Нажмите, чтобы открыть карточку квот (со ссылкой на панель квот)",
+	ringSession: "Сессия",
+	ringWeek: "Неделя",
 	chipCostOpen: "Нажмите, чтобы увидеть расходы подробно",
 	chipFullIn: (span) => `заполнится ~${span}`,
 	cardOpenLive: "Открыть «Сейчас»",
@@ -10122,6 +10211,8 @@ const I18N_JA = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "クリックでセッション一覧",
 	chipQuotaOpen: "クリックでクォータカード（クォータパネルへのリンク付き）",
+	ringSession: "セッション",
+	ringWeek: "週",
 	chipCostOpen: "クリックで支出の詳細",
 	chipFullIn: (span) => `上限まで ~${span}`,
 	cardOpenLive: "ライブを開く",
@@ -10562,6 +10653,8 @@ const I18N_ZH = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "点击查看会话列表",
 	chipQuotaOpen: "点击查看额度卡片（可跳转到额度面板）",
+	ringSession: "会话",
+	ringWeek: "本周",
 	chipCostOpen: "点击查看支出详情",
 	chipFullIn: (span) => `约 ${span}用满`,
 	cardOpenLive: "打开实时",
@@ -11002,6 +11095,8 @@ const I18N_ZH_HANT = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "按一下查看工作階段列表",
 	chipQuotaOpen: "按一下查看額度卡片（可跳轉到額度面板）",
+	ringSession: "工作階段",
+	ringWeek: "本週",
 	chipCostOpen: "按一下查看支出詳情",
 	chipFullIn: (span) => `約 ${span}用滿`,
 	cardOpenLive: "開啟即時",
@@ -11442,6 +11537,8 @@ const I18N_AR = {
 	// ---- status bar chips + cards ----
 	chipOpenList: "انقر لقائمة الجلسات",
 	chipQuotaOpen: "انقر لبطاقة الحصة (مع رابط إلى لوحة الحصة)",
+	ringSession: "الجلسة",
+	ringWeek: "الأسبوع",
 	chipCostOpen: "انقر لتفاصيل الإنفاق",
 	chipFullIn: (span) => `تمتلئ ~${span}`,
 	cardOpenLive: "فتح «مباشر»",
