@@ -33,6 +33,7 @@ from . import deepinfra  # noqa: F401
 from . import elevenlabs  # noqa: F401
 from . import experientiallabs  # noqa: F401
 from . import minimax  # noqa: F401
+from . import mistral  # noqa: F401
 from . import ollama  # noqa: F401
 
 __all__ = [

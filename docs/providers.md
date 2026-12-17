@@ -12,6 +12,7 @@
 | `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; see below |
 | `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage |
 | `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage |
+| `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription`; no balances |
 | `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier`, and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `opencode-go` | API key | See the OpenCode note below |
 | `zai` | Z.ai API key | GLM Coding Plan Session, Weekly and web-tools windows |
@@ -188,6 +189,25 @@ owed and is shown unclamped. Month-to-date spend is the current month's
 `total_cost` (reported in cents) and appears as a detail line; if only the usage
 call fails, the balance is still shown. Model-scoped credits are not included,
 and no percentage is invented.
+
+### Mistral
+
+Reads `GET /v1/billing/budget` and `GET /v1/billing/subscription` at
+`https://api.mistral.ai`; a plain inference key is enough. The credential is
+Hermes' `mistral-ai` provider when the installed core knows it (older cores do
+not), otherwise the `MISTRAL_API_KEY` environment variable.
+
+The budget endpoint reports two independent pools: `vibe_budget` (chat plan) and
+`api_budget` (API). Each becomes its own window using the provider's
+`usage_percentage` (already percentage points) and `reset_at`; the allowance and
+currency appear as detail lines. A pool with a zero `initial_budget` is dropped
+because it has no denominator. The unnamed top-level block mirrors `api_budget`
+and is ignored. The pools are never merged, and no balance is shown (the
+allowance is a cap, not remaining funds). The plan comes from `plan_name`; if
+only the subscription call fails the windows are still shown.
+
+Not implemented: a per-minute rate-limit probe (needs a metered request) and a
+chip headline override; the status-bar chip uses the worst window.
 
 ### OpenRouter
 
