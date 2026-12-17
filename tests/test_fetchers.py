@@ -694,6 +694,32 @@ _KIMI_LIVE_PAYLOAD = {
 
 
 class KimiFetcherTests(unittest.TestCase):
+    def _platform(self, base, payload=None, error=None):
+        from quota_providers import kimi
+        with mock.patch.object(kimi, "_load_hermes_creds", return_value=("sk-test", base)), \
+             mock.patch.object(kimi, "get_json", return_value=(payload, error)) as gj:
+            return kimi.fetch_kimi_quota(), gj
+
+    def test_moonshot_platform_key_reports_balance(self):
+        payload = {"code": 0, "status": True, "data": {
+            "available_balance": 49.58, "voucher_balance": 46.58, "cash_balance": 3.0}}
+        res, gj = self._platform("https://api.moonshot.ai/v1", payload)
+        self.assertIsNone(res.unavailable_reason)
+        self.assertEqual(gj.call_args[0][0], "https://api.moonshot.ai/v1/users/me/balance")
+        bal = res.account_balances[0]
+        self.assertEqual((bal.currency, bal.total_balance, bal.granted_balance, bal.topped_up_balance),
+                         ("USD", "49.58", "46.58", "3.0"))
+        self.assertEqual(res.windows, [])
+
+    def test_moonshot_cn_is_cny_and_errors_fail_open(self):
+        payload = {"status": True, "data": {"available_balance": "10"}}
+        res, _ = self._platform("https://api.moonshot.cn/v1", payload)
+        self.assertEqual(res.account_balances[0].currency, "CNY")
+        res, _ = self._platform("https://api.moonshot.ai/v1", None, "auth-failed")
+        self.assertEqual(res.unavailable_reason, "auth-failed")
+        res, _ = self._platform("https://api.moonshot.ai/v1", {"data": {}})
+        self.assertEqual(res.unavailable_reason, "parse-pending")
+
     def test_requests_identify_application_without_mutating_caller_headers(self):
         """Kimi's edge rejects urllib's default User-Agent with HTTP 403/1010."""
         from quota_providers import kimi
