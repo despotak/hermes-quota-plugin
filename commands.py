@@ -69,6 +69,7 @@ _PROVIDER_NAMES = {
     "ollama": "Ollama",
     "alibaba-token-plan": "Alibaba Token Plan",
     "kiro": "Kiro",
+    "xiaomi": "Xiaomi MiMo",
 }
 
 # Words a user actually types for a provider. Only used to resolve a
