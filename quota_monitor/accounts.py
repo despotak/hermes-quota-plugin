@@ -62,6 +62,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "zai": {"hermes": "zai", "settings": PROVIDERS_KEYS_PATH},
     "deepseek": {"hermes": "deepseek", "settings": PROVIDERS_KEYS_PATH},
     "deepinfra": {"hermes": "deepinfra", "settings": PROVIDERS_KEYS_PATH},
+    "groq": {"env": "GROQ_API_KEY", "settings": PROVIDERS_KEYS_PATH},
     "minimax": {"hermes": "minimax", "settings": PROVIDERS_KEYS_PATH},
     "opencode-go": {"hermes": "opencode-go", "settings": PROVIDERS_KEYS_PATH},
     "commandcode": {"hermes": "commandcode", "settings": PROVIDERS_KEYS_PATH},
