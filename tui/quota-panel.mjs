@@ -18,6 +18,7 @@ export const PROVIDER_NAMES = {
   commandcode: 'CommandCode', cursor: 'Cursor', antigravity: 'Antigravity',
   minimax: 'MiniMax', ollama: 'Ollama',
   'alibaba-token-plan': 'Alibaba Token Plan',
+  minimax: 'MiniMax', ollama: 'Ollama', 'nano-gpt': 'NanoGPT',
 };
 
 function friendlyName(id, record, account) {

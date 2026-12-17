@@ -54,6 +54,7 @@ _PROVIDER_NAMES = {
     "deepinfra": "DeepInfra",
     "mistral": "Mistral AI",
     "elevenlabs": "ElevenLabs",
+    "nano-gpt": "NanoGPT",
     "experientiallabs": "Experiential Labs",
     "gemini": "Google Gemini",
     "kimi": "Kimi / Moonshot",
