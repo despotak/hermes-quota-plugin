@@ -300,3 +300,17 @@ Browser notes:
 - Chromium 127+ cookies prefix a SHA256(`host_key`) digest before the value; that
   prefix is stripped after decryption.
 - Safari is not supported.
+
+## Service status (public status pages)
+
+Separate from quota: when a vendor's public status page reports a problem
+(`minor` / `major` / `critical`), the widget puts a ⚠ on that provider's chip, adds
+a line to its tooltip and a link card in the pane, and `hermes quota status`
+prints a `⚠️ <vendor> service: …` line. No credentials; plain GETs of
+`/api/v2/status.json` (and `/api/v2/summary.json` where only some components
+matter) for Anthropic (Claude), OpenAI, Copilot (GitHub) and ElevenLabs — only for
+providers you have an account with, at most every 5 minutes, 4 s timeout. The
+result is stored under `service_status` in `quota_cache.json`; a failed check never
+changes a quota row. Opt out with
+`hermes config set plugins.entries.quota.settings.statusPagesEnabled false` or
+`HERMES_QUOTA_STATUS_PAGES_ENABLED=0`.

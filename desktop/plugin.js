@@ -951,6 +951,84 @@ function openSpecialLink(url) {
 	}
 }
 
+// ---- Vendor service status (public status pages) --------------------------
+// `service_status` is a cache-root map written by the plugin's sweep:
+// { <provider>: { indicator, description, checked_at, url } }. It is public,
+// credential-free and independent of every quota row. Only minor/major/critical
+// produce a mark; an old entry (checker stopped) is ignored, never shown stale.
+const SERVICE_STATUS_MAX_AGE_MS = 30 * 60 * 1000;
+const SERVICE_STATUS_URL = /^https:\/\/[a-z0-9.-]+\/?$/i;
+const SERVICE_STATUS_TEXT = { minor: "serviceMinor", major: "serviceMajor", critical: "serviceCritical" };
+
+function serviceStatus(data, pid) {
+	try {
+		const map = data && typeof data === "object" ? data.service_status : null;
+		if (!map || typeof map !== "object" || Array.isArray(map)) return null;
+		const base = baseProviderId(pid);
+		const entry = Object.prototype.hasOwnProperty.call(map, base) ? map[base] : null;
+		if (!entry || typeof entry !== "object") return null;
+		if (!Object.prototype.hasOwnProperty.call(SERVICE_STATUS_TEXT, entry.indicator)) return null;
+		if (typeof entry.url !== "string" || !SERVICE_STATUS_URL.test(entry.url)) return null;
+		const checked = typeof entry.checked_at === "string" ? Date.parse(entry.checked_at) : NaN;
+		if (!Number.isFinite(checked) || Date.now() - checked > SERVICE_STATUS_MAX_AGE_MS) return null;
+		const description = typeof entry.description === "string" ? entry.description.trim().slice(0, 120) : "";
+		const host = entry.url.replace(/^https:\/\//, "").replace(/\/$/, "");
+		const name = providerMeta(base).name;
+		const text = description || tr(SERVICE_STATUS_TEXT[entry.indicator]);
+		return { indicator: entry.indicator, name, text, url: entry.url, host, line: tr("serviceStatusLine", name, text, host) };
+	} catch {
+		return null;
+	}
+}
+
+function openServiceLink(url) {
+	if (typeof url !== "string" || !SERVICE_STATUS_URL.test(url)) return;
+	try {
+		CTX?.os?.openExternal?.(url);
+	} catch {
+		/* opening a link must never break quota rendering */
+	}
+}
+
+function ServiceMark({ service }) {
+	if (!service) return null;
+	return jsx("span", {
+		"data-chip-service": service.indicator,
+		"aria-label": service.line,
+		style: { color: toneColor(service.indicator === "critical" ? "bad" : "warn"), fontWeight: 700 },
+		children: "⚠",
+	});
+}
+
+function ServiceNotice({ service }) {
+	if (!service) return null;
+	const t = useQT();
+	return jsxs("div", {
+		"data-quota-service-status": service.indicator,
+		className: "flex flex-wrap items-center gap-x-2 rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-elevated) px-3 py-1.5 text-[0.6875rem]",
+		style: { flexShrink: 0, minWidth: 0, overflowWrap: "anywhere" },
+		children: [
+			jsx("span", { style: { color: toneColor(service.indicator === "critical" ? "bad" : "warn"), fontWeight: 600 }, children: `⚠ ${service.name}: ${service.text}` }),
+			jsx("a", {
+				href: service.url,
+				target: "_blank",
+				rel: "noreferrer",
+				title: t("serviceStatusOpen"),
+				className: "text-(--ui-text-quaternary) underline decoration-dotted underline-offset-2 hover:text-(--ui-text-secondary) transition-colors",
+				onClick: (event) => {
+					event.preventDefault();
+					openServiceLink(service.url);
+				},
+				children: service.host,
+			}),
+		],
+	});
+}
+
+function withServiceTip(tip, service) {
+	return service ? `${tip}\n\n${service.line}` : tip;
+}
+
 function specialTipLines(special) {
 	const lines = [
 		`${tr("specialResetTitle")} · ${special.announced}`,
@@ -1486,7 +1564,9 @@ function QuotaChipWithBar() {
 	// urgent one across all of them.
 	const alert = mergeChipAlerts(providers.filter(([pid]) => isProviderEnabled(pid)).map(([pid, p]) => alerts(pid, p)));
 	const tone = toneForRemaining(worst);
-	const tip = makeWorstTip(worstLabel, worst, data && data.providers, stale, special);
+	// Service problems are provider-level too: one mark, every line in the tip.
+	const services = providers.filter(([pid]) => isProviderEnabled(pid)).map(([pid]) => serviceStatus(data, pid)).filter(Boolean);
+	const tip = services.reduce((acc, svc) => withServiceTip(acc, svc), makeWorstTip(worstLabel, worst, data && data.providers, stale, special));
 	const valueText = worstLabel + " " + (worstProvider?.display_accounts ? codexValue(worst) : fmtPct(worst));
 	const button = jsxs("button", {
 		type: "button",
@@ -1505,6 +1585,7 @@ function QuotaChipWithBar() {
 				? jsx("span", { "data-chip-more": worstProvider.display_accounts.length - 1, className: "text-[0.6875rem]", style: { color: "var(--ui-text-quaternary)" }, children: `+${worstProvider.display_accounts.length - 1}` })
 				: null,
 			jsx(ChipAlert, { alert }),
+			services.length ? jsx(ServiceMark, { service: services[0] }) : null,
 		],
 	});
 	return jsx(ChipPopover, { tip, kind: "quota", width: 300, card: (close) => jsx(QuotaCard, { close }), children: button });
@@ -1608,7 +1689,7 @@ function codexAccountsTip(provider, special) {
 	return lines.join("\n");
 }
 
-function ProviderChip({ pid, provider, alert = null, special = null }) {
+function ProviderChip({ pid, provider, alert = null, special = null, service = null }) {
 	const nowMs = useNow();
 	const cachedRemaining = provider?.display_stale ? provider.display_cached_remaining : provider?.display_remaining;
 	const r = provider && provider.unavailable_reason ? null : provider?.display_accounts ? cachedRemaining : worstWindow(provider);
@@ -1619,12 +1700,12 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 	const tone = provider?.display_accounts ? (provider.display_stale ? "muted" : toneForRemaining(r)) : providerTone(provider);
 	const dot = toneColor(tone);
 	const label = providerDisplayName(pid, provider);
-	const tip = makeProviderTip(pid, provider, special);
+	const tip = withServiceTip(makeProviderTip(pid, provider, special), service);
 	const button = jsxs(
 		"button",
 		{
 			type: "button",
-			"aria-label": `${label} ${value}${staleValue ? ` · ${tr("stale")}` : ""}${chipAlertAria(alert)} · ${tr("chipQuotaOpen")}`,
+			"aria-label": `${label} ${value}${staleValue ? ` · ${tr("stale")}` : ""}${chipAlertAria(alert)}${service ? ` · ${service.line}` : ""} · ${tr("chipQuotaOpen")}`,
 			className: cn(
 				"qm-sb-chip inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem]",
 				"text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground transition-colors",
@@ -1658,6 +1739,7 @@ function ProviderChip({ pid, provider, alert = null, special = null }) {
 				// No alert -> no child at all: a plain chip keeps exactly
 				// [dot/ring, name, value].
 				...(alert ? [jsx(ChipAlert, { alert })] : []),
+				...(service ? [jsx(ServiceMark, { service }, "service")] : []),
 			],
 		},
 	);
@@ -1683,10 +1765,10 @@ function limitingWindow(pid, provider) {
 // and remaining value, and an explicit "+N" for the other saved accounts.
 // Every account stays reachable from the quota popover; nothing is selected.
 // The cell never wraps — it stays a single compact line.
-function ProviderGroupChip({ base, entries, alert = null, special }) {
+function ProviderGroupChip({ base, entries, alert = null, special, service = null }) {
 	const name = providerMeta(base).name;
 	const baseTip = providerGroupTip(entries);
-	const tip = special ? `${baseTip}\n\n${specialTipLines(special).join("\n")}` : baseTip;
+	const tip = withServiceTip(special ? `${baseTip}\n\n${specialTipLines(special).join("\n")}` : baseTip, service);
 	let limit = null;
 	for (const [pid, provider] of entries) {
 		const w = limitingWindow(pid, provider);
@@ -1726,6 +1808,7 @@ function ProviderGroupChip({ base, entries, alert = null, special }) {
 				// alert uses the fullest reset and the earliest fill, exactly
 				// like worst mode, so no card's warning is lost in the merge.
 				...(alert ? [jsx(ChipAlert, { alert }, "alert")] : []),
+				...(service ? [jsx(ServiceMark, { service }, "service")] : []),
 			],
 		},
 	);
@@ -1838,6 +1921,7 @@ function StatusBar() {
 						// fullest reset and the earliest fill instead of dropping them.
 						alert: mergeChipAlerts(group.entries.map(([pid, p]) => alerts(pid, p))),
 						special: group.base === "openai-codex" ? special : null,
+						service: serviceStatus(data, group.base),
 						key: group.base,
 					})
 				: jsx(ProviderChip, {
@@ -1845,6 +1929,7 @@ function StatusBar() {
 						provider: group.entries[0][1],
 						alert: alerts(group.entries[0][0], group.entries[0][1]),
 						special: group.entries[0][0] === "openai-codex" ? special : null,
+						service: serviceStatus(data, group.entries[0][0]),
 						key: group.entries[0][0],
 					}),
 		),
@@ -2941,21 +3026,29 @@ function QuotaPane({ page = false } = {}) {
 				mon.snapshot ? jsx(AccountHints, { providers: data.providers }, "account-hints") : null,
 				...visible.map((group, index) => {
 					if (group.entries.length >= 2) {
-						return jsx(ProviderCardGroup, {
+						const groupEl = jsx(ProviderCardGroup, {
 							entries: group.entries,
 							monitor: monitorExtras, page,
 							special: group.base === "openai-codex" ? special : null,
 							key: group.base,
 						});
+						const groupService = serviceStatus(data, group.base);
+						return groupService
+							? jsxs("div", { style: { ...UI.col, gap: 4 }, children: [jsx(ServiceNotice, { service: groupService }), groupEl] }, `${group.base}-svc`)
+							: groupEl;
 					}
 					const [id, p] = group.entries[0];
-					return jsx(ProviderRow, {
+					const row = jsx(ProviderRow, {
 						id,
 						provider: p,
 						monitor: monitorExtras, page,
 						special: id === "openai-codex" ? special : null,
 						key: id === "openai-codex" ? `${id}-${index}` : id,
 					});
+					const rowService = serviceStatus(data, id);
+					return rowService
+						? jsxs("div", { style: { ...UI.col, gap: 4 }, children: [jsx(ServiceNotice, { service: rowService }), row] }, `${id}-svc`)
+						: row;
 				}),
 				withoutData.length > 0
 					? jsxs("details", {
@@ -7382,6 +7475,11 @@ export default {
 // the language id, read through ctx.i18n.t by code outside React.
 
 const I18N_EN = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Open the status page",
+	serviceMinor: "Degraded performance",
+	serviceMajor: "Partial outage",
+	serviceCritical: "Major outage",
 	paneTitle: "Quota",
 	settingsTitle: "Quota · Settings",
 	chipTip: (pct, label, reset) =>
@@ -7826,6 +7924,11 @@ const I18N_EN = {
 };
 
 const I18N_TR = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Durum sayfasını aç",
+	serviceMinor: "Performans düşüklüğü",
+	serviceMajor: "Kısmi kesinti",
+	serviceCritical: "Büyük kesinti",
 	paneTitle: "Kota",
 	settingsTitle: "Kota · Ayarlar",
 	chipTip: (pct, label, reset) =>
@@ -8291,6 +8394,11 @@ function arN(n, one, two, few, other) {
 }
 
 const I18N_DE = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Statusseite öffnen",
+	serviceMinor: "Eingeschränkte Leistung",
+	serviceMajor: "Teilausfall",
+	serviceCritical: "Großer Ausfall",
 	paneTitle: "Kontingent",
 	settingsTitle: "Kontingent · Einstellungen",
 	chipTip: (pct, label, reset) =>
@@ -8734,6 +8842,11 @@ const I18N_DE = {
 };
 
 const I18N_ES = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Abrir la página de estado",
+	serviceMinor: "Rendimiento degradado",
+	serviceMajor: "Interrupción parcial",
+	serviceCritical: "Interrupción grave",
 	paneTitle: "Cuota",
 	settingsTitle: "Cuota · Ajustes",
 	chipTip: (pct, label, reset) =>
@@ -9177,6 +9290,11 @@ const I18N_ES = {
 };
 
 const I18N_FR = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Ouvrir la page d'état",
+	serviceMinor: "Performances dégradées",
+	serviceMajor: "Panne partielle",
+	serviceCritical: "Panne majeure",
 	paneTitle: "Quota",
 	settingsTitle: "Quota · Réglages",
 	chipTip: (pct, label, reset) =>
@@ -9620,6 +9738,11 @@ const I18N_FR = {
 };
 
 const I18N_RU = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "Открыть страницу статуса",
+	serviceMinor: "Сниженная производительность",
+	serviceMajor: "Частичный сбой",
+	serviceCritical: "Крупный сбой",
 	paneTitle: "Квоты",
 	settingsTitle: "Квоты · Настройки",
 	chipTip: (pct, label, reset) =>
@@ -10063,6 +10186,11 @@ const I18N_RU = {
 };
 
 const I18N_JA = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "ステータスページを開く",
+	serviceMinor: "パフォーマンス低下",
+	serviceMajor: "部分的な障害",
+	serviceCritical: "重大な障害",
 	paneTitle: "クォータ",
 	settingsTitle: "クォータ · 設定",
 	chipTip: (pct, label, reset) =>
@@ -10506,6 +10634,11 @@ const I18N_JA = {
 };
 
 const I18N_ZH = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "打开状态页面",
+	serviceMinor: "性能下降",
+	serviceMajor: "部分故障",
+	serviceCritical: "重大故障",
 	paneTitle: "额度",
 	settingsTitle: "额度 · 设置",
 	chipTip: (pct, label, reset) =>
@@ -10949,6 +11082,11 @@ const I18N_ZH = {
 };
 
 const I18N_ZH_HANT = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "開啟狀態頁面",
+	serviceMinor: "效能降低",
+	serviceMajor: "部分故障",
+	serviceCritical: "重大故障",
 	paneTitle: "額度",
 	settingsTitle: "額度 · 設定",
 	chipTip: (pct, label, reset) =>
@@ -11392,6 +11530,11 @@ const I18N_ZH_HANT = {
 };
 
 const I18N_AR = {
+	serviceStatusLine: (name, text, host) => `${name}: ${text} — ${host}`,
+	serviceStatusOpen: "افتح صفحة الحالة",
+	serviceMinor: "أداء متدهور",
+	serviceMajor: "انقطاع جزئي",
+	serviceCritical: "انقطاع كبير",
 	paneTitle: "الحصة",
 	settingsTitle: "الحصة · الإعدادات",
 	chipTip: (pct, label, reset) =>

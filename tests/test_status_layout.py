@@ -176,7 +176,7 @@ class QuotaLayoutTests(unittest.TestCase):
             set(payload),
             {
                 "fetched_at", "providers", "age_s", "plugin_version", "installed_sha",
-                "codex_special_reset", "timezone",
+                "codex_special_reset", "timezone", "service_status",
             },
         )
         self.assertEqual(payload["providers"], cache["providers"])

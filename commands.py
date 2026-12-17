@@ -37,7 +37,7 @@ from .quota_cache import (
     timezone_name,
     MAX_AGE_S,
 )
-from .quota_providers import PROVIDER_FETCHERS
+from .quota_providers import PROVIDER_FETCHERS, status_pages
 from .codex_special_reset import normalize_entry as normalize_special_reset
 
 _PROVIDER_IDS = tuple(PROVIDER_FETCHERS)
@@ -302,6 +302,18 @@ def _special_reset_line(cache: dict[str, Any]) -> str:
     return " · ".join(parts)
 
 
+def _service_status_lines(cache: dict[str, Any], pf: str) -> list[str]:
+    """One line per vendor whose public status page reports a problem."""
+    lines = []
+    for pid, entry in status_pages.degraded(cache.get("service_status")).items():
+        if pf and not _matches_filter(pf, pid, {"label": pid}):
+            continue
+        text = entry["description"] or entry["indicator"]
+        lines.append(f"⚠️ **{status_pages.display_name(pid)}** service: {text} "
+                     f"— {status_pages.host(entry['url'])}")
+    return lines
+
+
 def _render_quota(provider_filter: Optional[str]) -> str:
     """Render the per-provider quota dashboard (optionally filtered).
 
@@ -385,6 +397,10 @@ def _render_quota(provider_filter: Optional[str]) -> str:
         blocks.append("\n".join(body))
 
     out = [f"📊 **Quota** · {_age_label()}", ""]
+    service_lines = _service_status_lines(cache, pf)
+    if service_lines:
+        out.extend(service_lines)
+        out.append("")
     show_special = not pf or bool(
         _matches_filter(pf, "openai-codex", {"label": "openai-codex"})
     )
@@ -448,6 +464,8 @@ def _render_quota_json() -> str:
         # It is announcement metadata only, never account quota/reset_at.
         "codex_special_reset": normalize_special_reset(
             cache.get("codex_special_reset")),
+        # Public vendor status pages; independent of every provider row.
+        "service_status": status_pages.normalize(cache.get("service_status")),
     }
     out.update(_plugin_stamp())
     return json.dumps(out, indent=2, sort_keys=True)
