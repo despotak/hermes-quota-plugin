@@ -33,7 +33,10 @@ import urllib.request
 import urllib.error
 from typing import Optional
 
-from .base import QuotaResult, QuotaWindow, build_unavailable, urlopen_no_redirect
+from urllib.parse import urlparse
+
+from .api_keys import amount, get_json
+from .base import AccountBalance, QuotaResult, QuotaWindow, build_unavailable, urlopen_no_redirect
 
 _DEFAULT_BASE_URL = "https://api.kimi.com/coding"
 _WEB_URL = "https://www.kimi.com/apiv2/kimi.gateway.billing.v1.BillingService/GetUsages"
@@ -93,6 +96,53 @@ def _load_hermes_creds() -> tuple[Optional[str], Optional[str]]:
         return key, (base or _DEFAULT_BASE_URL)
     except Exception:  # noqa: BLE001 - standalone install / locked store
         return None, None
+
+
+# Moonshot PLATFORM keys (pay-as-you-go, api.moonshot.ai / .cn) have no
+# subscription windows; the account balance lives at /v1/users/me/balance:
+#   {"code": 0, "data": {"available_balance": 49.58, "voucher_balance": 46.58,
+#                        "cash_balance": 3.0}, "status": true}
+# The currency is implied by the host (.ai -> USD, .cn -> CNY).
+_PLATFORM_CURRENCY = {"api.moonshot.ai": "USD", "api.moonshot.cn": "CNY"}
+
+
+def _platform_currency(base_url: Optional[str]) -> Optional[str]:
+    try:
+        host = (urlparse((base_url or "").strip()).hostname or "").lower()
+    except ValueError:
+        return None
+    return _PLATFORM_CURRENCY.get(host)
+
+
+def _fetch_platform_balance(api_key: str, currency: str, base_url: str) -> QuotaResult:
+    base = base_url.strip().rstrip("/")
+    url = base + "/users/me/balance" if base.endswith("/v1") else base + "/v1/users/me/balance"
+    try:
+        payload, error = get_json(url, api_key, timeout=15)
+        if error:
+            return build_unavailable("kimi", error)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or payload.get("status") is False:
+            return build_unavailable("kimi", "parse-pending")
+        total = amount(data.get("available_balance"))
+        if total is None:
+            return build_unavailable("kimi", "parse-pending")
+        voucher = amount(data.get("voucher_balance"))
+        cash = amount(data.get("cash_balance"))
+        details = [f"{currency} available: {total:f}"]
+        if voucher is not None:
+            details.append(f"Voucher: {voucher:f}")
+        if cash is not None:
+            details.append(f"Cash: {cash:f}")
+        details.append("Moonshot platform account balance (no subscription windows)")
+        return QuotaResult(
+            label="kimi", details=details,
+            account_balances=[AccountBalance(
+                currency, f"{total:f}",
+                f"{voucher:f}" if voucher is not None else None,
+                f"{cash:f}" if cash is not None else None)])
+    except Exception:  # noqa: BLE001
+        return build_unavailable("kimi", "fetch-error")
 
 
 def _usages_url(base_url: Optional[str]) -> str:
@@ -216,6 +266,9 @@ def _fetch_with(headers: dict, url: str, method: str = "GET", body: Optional[byt
 def fetch_kimi_quota() -> QuotaResult:
     api_key, base_url = _load_hermes_creds()
     if api_key:
+        currency = _platform_currency(base_url)
+        if currency:
+            return _fetch_platform_balance(api_key, currency, base_url)
         return _fetch_with({"Authorization": f"Bearer {api_key}"},
                            _usages_url(base_url), "GET") or build_unavailable("kimi", "no-data")
     legacy_key, token = _load_creds()
