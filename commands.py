@@ -52,6 +52,7 @@ _PROVIDER_NAMES = {
     "openrouter": "OpenRouter",
     "deepseek": "DeepSeek",
     "deepinfra": "DeepInfra",
+    "mistral": "Mistral AI",
     "elevenlabs": "ElevenLabs",
     "experientiallabs": "Experiential Labs",
     "gemini": "Google Gemini",

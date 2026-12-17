@@ -505,6 +505,11 @@ const PROVIDER_SVGS = {
 		viewBox: "0 0 24 24",
 		body: '<path fill-rule="evenodd" d="M3 4h6.5a8 8 0 0 1 0 16H3zm3 3v10h3.5a5 5 0 0 0 0-10z"/><circle cx="19.5" cy="7" r="1.8"/><rect x="18" y="10.5" width="3" height="9.5" rx="1"/>',
 	},
+	mistral: {
+		// Original glyph: three ascending bars, not a vendor mark.
+		viewBox: "0 0 24 24",
+		body: '<path d="M3 4h5v16H3zM9.5 9h5v11h-5zM16 14h5v6h-5z"/>',
+	},
 	ollama: {
 		// The llama mark from simple-icons (CC0), matching the glyph
 		// ollama/ollama ships. Inlined so the widget renders offline.
@@ -534,6 +539,7 @@ const PROVIDER_META = {
 	openrouter: { name: "OpenRouter", mono: "OR" },
 	deepseek: { name: "DeepSeek", mono: "DS" },
 	deepinfra: { name: "DeepInfra", mono: "DI" },
+	mistral: { name: "Mistral AI", mono: "M" },
 	elevenlabs: { name: "ElevenLabs", mono: "11" },
 	experientiallabs: { name: "Experiential Labs", mono: "XL" },
 	gemini: { name: "Google Gemini", mono: "G" },
