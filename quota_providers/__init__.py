@@ -36,6 +36,7 @@ from . import minimax  # noqa: F401
 from . import mistral  # noqa: F401
 from . import groq  # noqa: F401
 from . import venice  # noqa: F401
+from . import novita  # noqa: F401
 from . import mimo  # noqa: F401
 from . import ollama  # noqa: F401
 from . import alibaba_token_plan  # noqa: F401

@@ -72,6 +72,7 @@ SIGNIN_HINTS: Dict[str, Dict[str, Any]] = {
     "cursor": {"external": "cursor-agent login", "external_tool": "Cursor Agent CLI"},
     "grok": {"external_tool": "browser", "optin": "plugins.entries.quota.settings.grokEnabled"},
     "antigravity": {"external_tool": "Antigravity", "optin": "plugins.entries.quota.settings.antigravityEnabled"},
+    "novita": {"env": "NOVITA_API_KEY", "settings": "/settings?tab=keys&key=NOVITA_API_KEY"},
     "mistral": {"hermes": "mistral-ai", "settings": PROVIDERS_KEYS_PATH},
     "venice": {"env": "VENICE_API_KEY", "settings": "/settings?tab=keys&key=VENICE_API_KEY"},
     "elevenlabs": {"env": "ELEVENLABS_API_KEY", "settings": "/settings?tab=keys&key=ELEVENLABS_API_KEY"},

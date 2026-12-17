@@ -51,6 +51,7 @@ _PROVIDER_NAMES = {
     "nous": "Nous Portal",
     "openrouter": "OpenRouter",
     "deepseek": "DeepSeek",
+    "novita": "Novita AI",
     "deepinfra": "DeepInfra",
     "groq": "Groq",
     "mistral": "Mistral AI",
