@@ -14,6 +14,7 @@
 | `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
 | `groq` | Hermes `groq` credential if the core knows it, else `GROQ_API_KEY` | `Daily requests` window (used %, reset) from the `x-ratelimit-*-requests` headers of a free `GET /openai/v1/models`; tokens-per-minute is a detail line; plan not shown (no header names the tier); no balances |
 | `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription` (`FREE` is shown as `Free`); no balances |
+| `venice` | Hermes `venice` credential if the core knows it, else `VENICE_API_KEY` | USD balance from `GET /api/v1/api_keys/rate_limits`; DIEM, bundled credits and next epoch as detail lines; plan from `apiTier.id`; `accessPermitted: false` marks API calls unavailable. **Not verified against a live account.** |
 | `elevenlabs` | `ELEVENLABS_API_KEY` environment variable (not a Hermes core provider) | Monthly character allowance from `GET /v1/user/subscription` (`xi-api-key` header): used % of `character_limit`, reset from `next_character_count_reset_unix`, plan from `tier` (`free` is shown as `Free`), and an `N / M characters` detail line. Missing key shows `no-credentials`. |
 | `nano-gpt` | `NANOGPT_API_KEY` via Hermes profile-aware credential lookup | Weekly/daily token and daily image quotas when configured, provider reset times, and separate prepaid USD balance |
 | `opencode-go` | API key | See the OpenCode note below |
@@ -333,6 +334,25 @@ only the subscription call fails the windows are still shown.
 
 Not implemented: a per-minute rate-limit probe (needs a metered request) and a
 chip headline override; the status-bar chip uses the worst window.
+
+### Venice AI
+
+Reads `GET https://api.venice.ai/api/v1/api_keys/rate_limits`
+([docs](https://docs.venice.ai/api-reference/endpoint/api_keys/rate_limits.md))
+with a plain inference key; the admin-only `/billing/balance` is not used. The
+credential is Hermes' `venice` provider when the installed core knows it,
+otherwise the `VENICE_API_KEY` environment variable. Closes #116.
+
+`data.balances.USD` is the only money value and becomes the account balance.
+`DIEM` (a staked credit token, not a currency) and `BUNDLED_CREDITS` are detail
+lines and never mixed with USD, as is `Next epoch` from `nextEpochBegins`. The
+plan is `apiTier.id`; `accessPermitted: false` reports API calls as unavailable.
+`rateLimits[]` is ignored and no percentage is invented. Missing or malformed
+fields give `parse-pending`, never zero.
+
+**Not verified against a live account:** this was written from the published
+spec and mocked responses only. No status page is attached (the Statuspage JSON
+at `status.venice.ai` could not be fetched).
 
 ### OpenRouter
 
