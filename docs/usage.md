@@ -128,8 +128,19 @@ Everything lives in the pane's **Quota Settings** view and persists locally:
 | Reset format | `relative` (`2h 15m (14:30)`) · `absolute` (`14:30`) | `relative` |
 | Refresh interval | 15–600 s | `600` |
 | Enabled providers | toggle any provider on/off (cherry-pick) | all on |
+| Pin to status bar | the ☆ next to each enabled provider in *Enabled providers*; once any is pinned the status bar shows only pinned providers (others stay in the popover and pane). If no pinned provider is currently visible the bar falls back to all enabled providers | none pinned = all |
 | Show docked quota pane | on · off | on |
 | Agent monitor | on · off (widget-local views and polling; backend enrollment is separate) | off |
+
+**Status-bar density** (mode `all providers`): the bar is a single clipped line,
+so chips step down with how many are shown: up to 3 render in full; 4–6 are
+*compact* (no `%`, tighter spacing, balances without the currency code, e.g.
+`$14.98`); 7 or more are *meter* (rings plus a short monogram — the name and
+value stay in the hover tip and the accessible label). A window narrower than
+1100 px steps down one more level. Width comes from `window.innerWidth` rather
+than a `ResizeObserver` because the host's status-bar slot is sized by its
+content and clips overflow, so the chips' own width never shows the room left.
+Rings, reset-pace ticks and stale/unavailable styling are kept at every level.
 
 The **Agent monitor** switch only controls this widget's monitor views and CLI
 polling. Turning it on does **not** enroll backend collection; enable the
