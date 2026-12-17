@@ -68,6 +68,7 @@ _PROVIDER_NAMES = {
     "minimax": "MiniMax",
     "ollama": "Ollama",
     "alibaba-token-plan": "Alibaba Token Plan",
+    "kiro": "Kiro",
 }
 
 # Words a user actually types for a provider. Only used to resolve a

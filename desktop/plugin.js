@@ -575,6 +575,13 @@ const PROVIDER_SVGS = {
 		// Original glyph: two vertical bars, evoking a waveform.
 		viewBox: "0 0 24 24",
 		body: '<path d="M8 3h3v18H8zM13 3h3v18h-3z"/>',
+	// Kiro ghost mark from the maintainer-supplied logo, without the purple
+	// tile. The ghost takes currentColor so it follows the theme; the eyes are
+	// subpaths of the same path and cut out under evenodd, so the badge stays
+	// legible on light and dark backgrounds. Inline path data only.
+	kiro: {
+		viewBox: "40 40 176 176",
+		body: '<path fill-rule="evenodd" d="M195.9 107.8c-2.84-27.64-18.85-62.98-60.73-64.4h-3.09c-29.9 0-52.18 21.88-56.84 52.31-2.68 9.26-2.46 20.79-4.86 35.12-2.48 14.9-7.38 20.23-10.77 28.96-1.88 5.11-1.19 17.58 10.84 18.65 6.63.59 14.92-2.78 15.03-3.96-2.25 4.59-5.08 12.84-4.78 19.82.6 11.64 8.71 17.78 21.25 17.78 14.07 0 24.1-8.4 30.32-12.14 3.01 7.78 6.93 12.14 14.41 12.14 13.02 0 27.47-13.13 33.84-23.58 11.19-19.55 18.26-42.4 16.17-71.32-.08-2.87-.35-6.08-.79-9.38zM135.1 90.55c-7.28-.54-7.85 8.36-7.85 14.05 0 6.08 1.6 13.14 7.96 13.14 6.6 0 8.92-8.08 8.92-13.14 0-5.56-1.59-14.05-9.03-14.05zm29.3 0c-7.27-.54-8.66 7.59-8.66 14.05 0 5.82 1.51 13.14 8.07 13.14 7.38 0 8.83-9.57 8.83-13.14 0-5.89-2.01-14.05-8.24-14.05z"></path>',
 	},
 	deepseek: {
 		// The whale mark from simple-icons (CC0), matching DeepSeek's own
@@ -618,6 +625,7 @@ const PROVIDER_META = {
 	minimax: { name: "MiniMax", mono: "MM" },
 	ollama: { name: "Ollama", mono: "OL" },
 	"alibaba-token-plan": { name: "Alibaba Token Plan", mono: "AL" },
+	kiro: { name: "Kiro", mono: "KI" },
 };
 
 function baseProviderId(pid) {
