@@ -565,6 +565,11 @@ const PROVIDER_SVGS = {
 		viewBox: "0 0 24 24",
 		body: '<path d="M3 4h5v16H3zM9.5 9h5v11h-5zM16 14h5v6h-5z"/>',
 	},
+	venice: {
+		// Original glyph: a bold "V" chevron, not a vendor mark.
+		viewBox: "0 0 24 24",
+		body: '<path d="M2 4h5l5 11 5-11h5l-9.5 17h-1z"/>',
+	},
 	xiaomi: {
 		// XiaomiMiMo mark from @lobehub/icons-static-svg@1.98.0
 		// (icons/xiaomimimo.svg), MIT. Inlined so the widget renders offline.
@@ -617,6 +622,7 @@ const PROVIDER_META = {
 	deepseek: { name: "DeepSeek", mono: "DS" },
 	deepinfra: { name: "DeepInfra", mono: "DI" },
 	mistral: { name: "Mistral AI", mono: "M" },
+	venice: { name: "Venice AI", mono: "V" },
 	elevenlabs: { name: "ElevenLabs", mono: "11" },
 	"nano-gpt": { name: "NanoGPT", mono: "NG" },
 	experientiallabs: { name: "Experiential Labs", mono: "XL" },
