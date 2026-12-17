@@ -40,6 +40,9 @@ Cache schema (``quota_cache.json``)::
       }
     }
 
+``service_status`` holds public vendor status-page verdicts (see
+``quota_providers/status_pages.py``); it is independent of every provider row.
+
 ``codex_special_reset`` is public announcement metadata for Codex. It is not
 account quota: it never changes a provider window or ``reset_at``.
 """
@@ -62,12 +65,14 @@ from .quota_providers.base import (
     DEFAULT_RETRY_AFTER_S, MAX_RETRY_AFTER_S, reset_retry_after, take_retry_after,
 )
 from .quota_providers.codex import display_label
+from .quota_providers import status_pages
 from . import codex_special_reset
 
 logger = logging.getLogger(__name__)
 
 _CACHE_FILENAME = "quota_cache.json"
 _CACHE_LOCK = threading.Lock()
+_NO_ACCOUNT = "no-credentials"  # same reason commands.py hides
 # 30 minutes — footer drops stale data. Also used by CLI/quota command for staleness.
 MAX_AGE_S = 60 * 30
 # Wall-clock budget for one sweep. The widget polls the cache on a fixed cadence,
@@ -459,8 +464,11 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     Returns the cache dict that was written.
     """
     budget_s = REFRESH_BUDGET_S if budget is None else max(0.0, float(budget))
-    previous_special = read_quota_cache().get("codex_special_reset")
     previous_cache = read_quota_cache()
+    previous_special = previous_cache.get("codex_special_reset")
+    previous_status = previous_cache.get("service_status")
+    # Setting/env are read on the caller thread, like the state path below.
+    status_enabled = status_pages.status_pages_enabled()
     previous_providers = previous_cache.get("providers") or {}
     previous_fetched = _epoch(previous_cache.get("fetched_at"))
     started_at = time.time()
@@ -532,6 +540,45 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
         finally:
             special_done.set()
 
+    status_result: dict[str, Any] = {}
+    status_done = threading.Event()
+
+    def _status_worker() -> None:
+        # Public status pages: own result, own failure domain. Nothing here can
+        # reach a quota row; a miss simply keeps the previous entries.
+        try:
+            wanted: list[str] = []
+            for pid in status_pages.STATUS_PAGES:
+                # A provider inside a 429 hold has a live account and is the
+                # one most worth a status check, though it was not fetched.
+                if pid in held_rows:
+                    wanted.append(pid)
+                    continue
+                event = events.get(pid)
+                if event is None:
+                    continue
+                event.wait(max(0.0, deadline - time.monotonic()))
+                with lock:
+                    record = results.get(pid)
+                # A vendor the user has no account with is nothing to watch.
+                if isinstance(record, dict) and record.get("unavailable_reason") != _NO_ACCOUNT:
+                    wanted.append(pid)
+            remaining = deadline - time.monotonic()
+            if remaining > 0.2:
+                status_result["entry"] = status_pages.refresh(
+                    previous_status, wanted,
+                    timeout=min(status_pages.FETCH_TIMEOUT_S, remaining))
+        except Exception:
+            logger.debug("quota_cache ▸ status pages failed", exc_info=True)
+        finally:
+            status_done.set()
+
+    if status_enabled:
+        threading.Thread(target=_status_worker, name="quota-status-pages",
+                         daemon=True).start()
+    else:
+        status_done.set()
+
     # Wait only for Codex discovery, not every other provider: a slow unrelated
     # vendor must not consume the announcement collector's entire budget.
     threading.Thread(target=_special_worker, name="quota-special-reset",
@@ -539,6 +586,7 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     for event in events.values():
         event.wait(max(0.0, deadline - time.monotonic()))
     special_done.wait(max(0.0, deadline - time.monotonic()))
+    status_done.wait(max(0.0, deadline - time.monotonic()))
 
     with lock:
         providers: dict[str, Any] = {}
@@ -590,10 +638,17 @@ def refresh_quota_cache(*, budget: Optional[float] = None) -> dict[str, Any]:
     special = special_result.get("entry") if special_done.is_set() else None
     if not isinstance(special, dict):
         special = codex_special_reset.stale_entry(previous_special, "timeout")
+    if not status_enabled:
+        service_status: dict[str, Any] = {}
+    elif status_done.is_set() and isinstance(status_result.get("entry"), dict):
+        service_status = status_result["entry"]
+    else:
+        service_status = status_pages.normalize(previous_status)
     cache = {
         "fetched_at": datetime.now(timezone.utc).isoformat(),
         "providers": providers,
         "codex_special_reset": special,
+        "service_status": service_status,
         # Host metadata: the widgets format announcements in the user's zone
         # instead of trusting the process TZ they happen to run under.
         "timezone": timezone_name(),
