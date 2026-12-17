@@ -34,26 +34,71 @@ class DurationTests(unittest.TestCase):
 
 
 class GroqTests(unittest.TestCase):
-    def fetch(self, headers, error=None, payload=None):
+    def fetch(self, headers, error=None, enabled=True):
         mod = importlib.import_module("quota_providers.groq")
 
-        def fake(url, secret, timeout=None, key_header=None, headers_out=None):
-            self.assertEqual(url, "https://api.groq.com/openai/v1/models")
+        def fake(secret, model, timeout=10.0):
             self.assertEqual(secret, "SYNTHETIC_SECRET")
-            if error:
-                return None, error
-            headers_out.update(headers)
-            return payload or {"data": []}, None
+            self.assertEqual(model, mod._PROBE_MODEL)
+            return ({}, error) if error else (dict(headers), None)
 
         with mock.patch.object(mod, "resolve_api_key", return_value="SYNTHETIC_SECRET"), \
-                mock.patch.object(mod, "get_json", side_effect=fake):
+                mock.patch.object(mod, "probe_enabled", return_value=enabled), \
+                mock.patch.object(mod, "_settings", return_value={}), \
+                mock.patch.object(mod, "_probe", side_effect=fake) as probe:
             result = mod.fetch_groq_quota()
+        self.probe_calls = probe.call_count
         self.assertNotIn("SYNTHETIC_SECRET", repr(result))
         return result
 
     def test_registered(self):
         import quota_providers
         self.assertIn("groq", quota_providers.PROVIDER_FETCHERS)
+
+    def test_disabled_by_default_makes_no_call(self):
+        r = self.fetch(HEADERS, enabled=False)
+        self.assertEqual(r.unavailable_reason, "opt-in-disabled")
+        self.assertEqual(self.probe_calls, 0)
+
+    def test_probe_enabled_flag(self):
+        mod = importlib.import_module("quota_providers.groq")
+        with mock.patch.dict("os.environ", {}, clear=False):
+            import os
+            os.environ.pop("HERMES_QUOTA_GROQ_PROBE_ENABLED", None)
+            with mock.patch.object(mod, "_settings", return_value={}):
+                self.assertFalse(mod.probe_enabled())
+            with mock.patch.object(mod, "_settings", return_value={"groqProbeEnabled": True}):
+                self.assertTrue(mod.probe_enabled())
+            with mock.patch.dict("os.environ", {"HERMES_QUOTA_GROQ_PROBE_ENABLED": "0"}), \
+                    mock.patch.object(mod, "_settings", return_value={"groqProbeEnabled": True}):
+                self.assertFalse(mod.probe_enabled())
+
+    def test_probe_is_one_token_post_and_reads_429_headers(self):
+        import io
+        import urllib.error
+        mod = importlib.import_module("quota_providers.groq")
+        seen = {}
+
+        class Resp(io.BytesIO):
+            headers = {"X-RateLimit-Limit-Requests": "10"}
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def ok(req, timeout=None):
+            seen["method"], seen["body"] = req.get_method(), req.data
+            return Resp(b"{}")
+
+        with mock.patch.object(mod, "urlopen_no_redirect", side_effect=ok):
+            headers, error = mod._probe("k", "m")
+        self.assertEqual((seen["method"], error), ("POST", None))
+        self.assertIn(b'"max_tokens": 1', seen["body"])
+        self.assertEqual(headers, {"x-ratelimit-limit-requests": "10"})
+
+        def limited(req, timeout=None):
+            raise urllib.error.HTTPError(mod._URL, 429, "x", {"x-ratelimit-remaining-requests": "0"}, None)
+
+        with mock.patch.object(mod, "urlopen_no_redirect", side_effect=limited):
+            self.assertEqual(mod._probe("k", "m"), ({"x-ratelimit-remaining-requests": "0"}, None))
 
     def test_daily_window_and_minute_detail(self):
         before = datetime.now(timezone.utc)
@@ -91,7 +136,8 @@ class GroqTests(unittest.TestCase):
 
     def test_no_credentials(self):
         mod = importlib.import_module("quota_providers.groq")
-        with mock.patch.object(mod, "resolve_api_key", return_value=None):
+        with mock.patch.object(mod, "resolve_api_key", return_value=None), \
+                mock.patch.object(mod, "probe_enabled", return_value=True):
             self.assertEqual(mod.fetch_groq_quota().unavailable_reason, "no-credentials")
 
     def test_cache_round_trip(self):

@@ -39,7 +39,10 @@ def get_json(url: str, secret: str, timeout: float | None = None, key_header: st
     """
     try:
         auth = {key_header: secret} if key_header else {"Authorization": f"Bearer {secret}"}
-        req = urllib.request.Request(url, headers={**auth, "Accept": "application/json"})
+        # An explicit, honest User-Agent: urllib's default (Python-urllib/3.x)
+        # is refused at the edge by some vendors (Groq answers 403).
+        req = urllib.request.Request(url, headers={**auth, "Accept": "application/json",
+                                                   "User-Agent": "hermes-quota-plugin"})
         with urlopen(req, timeout=timeout if timeout is not None else 7) as response:
             body = response.read(1024 * 1024 + 1)
             if headers_out is not None:

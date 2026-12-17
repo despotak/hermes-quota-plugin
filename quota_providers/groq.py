@@ -1,6 +1,6 @@
-"""Groq rate-limit windows, read from response headers of a free ``/models`` call.
+"""Groq rate-limit windows, read from the headers of an opt-in 1-token call.
 
-Groq has no balance or usage endpoint. Every API response instead carries
+Groq has no balance or usage endpoint. Inference responses instead carry
 rate-limit headers (https://console.groq.com/docs/rate-limits):
 
 * ``x-ratelimit-limit-requests`` / ``-remaining-requests`` / ``-reset-requests``
@@ -10,9 +10,12 @@ rate-limit headers (https://console.groq.com/docs/rate-limits):
 
 Reset values are Go duration strings (``2m59.56s``, ``7.66s``, ``1h2m3s``).
 
-``GET /openai/v1/models`` costs no tokens. Whether it carries the headers is
-checked at fetch time: when the request headers are absent the result is
-``parse-pending`` and nothing is guessed (a chat call is never made).
+``GET /openai/v1/models`` does NOT carry them (checked against the live API;
+some third-party trackers claim otherwise). Reading them therefore costs one
+request: a ``max_tokens: 1`` chat completion to a small model. Because that
+spends against the very limit being shown, the provider is opt-in
+(``groqProbeEnabled`` / ``HERMES_QUOTA_GROQ_PROBE_ENABLED``) and reports
+``opt-in-disabled`` until enabled. ``groqProbeModel`` overrides the model.
 
 Only the daily-requests window is a ``QuotaWindow``. The per-minute token
 bucket is almost always near 100 % and refills in seconds, so it would be
@@ -24,18 +27,24 @@ then the ``GROQ_API_KEY`` environment variable, read inside the resolver only.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from .api_keys import get_json
-from .base import QuotaResult, QuotaWindow, build_unavailable
+from .api_keys import get_json  # noqa: F401 - kept for callers/tests that patch it
+from .base import QuotaResult, QuotaWindow, build_unavailable, opt_in_flag, urlopen_no_redirect
 from .registry import register
 
 PROVIDER_ID = "groq"
-_URL = "https://api.groq.com/openai/v1/models"
+_URL = "https://api.groq.com/openai/v1/chat/completions"
+# Smallest generally available model; override with the groqProbeModel setting
+# if Groq retires it.
+_PROBE_MODEL = "llama-3.1-8b-instant"
 _CORE_IDS = ("groq",)
 _ENV_KEYS = ("GROQ_API_KEY",)
 
@@ -115,8 +124,61 @@ def _fmt_reset(seconds: Optional[float]) -> str:
     return f", resets in {seconds / 3600:.1f}h"
 
 
+def _settings() -> dict:
+    try:
+        from hermes_cli.config import load_config_readonly
+        config = load_config_readonly() or {}
+        entries = (config.get("plugins") or {}).get("entries") or {}
+        settings = (entries.get("quota") or {}).get("settings") or {}
+        return settings if isinstance(settings, dict) else {}
+    except Exception:  # noqa: BLE001 - config is optional
+        return {}
+
+
+def probe_enabled() -> bool:
+    """Opt-in: reading Groq's limits costs one (1-token) request against them."""
+    env = os.environ.get("HERMES_QUOTA_GROQ_PROBE_ENABLED", "").strip().lower()
+    if env in {"1", "true", "yes", "on"}:
+        return True
+    if env in {"0", "false", "no", "off"}:
+        return False
+    return opt_in_flag(_settings().get("groqProbeEnabled"))
+
+
+def _probe(secret: str, model: str, timeout: float = 10.0) -> tuple[dict, Optional[str]]:
+    """POST one 1-token completion; return (lower-cased headers, safe reason).
+
+    Groq states its limits only in ``x-ratelimit-*`` headers on inference
+    responses; GET /models carries none (checked against the live API). A 429
+    still carries the headers, so it is read rather than treated as a failure.
+    """
+    body = json.dumps({"model": model, "max_tokens": 1,
+                       "messages": [{"role": "user", "content": "."}]}).encode()
+    req = urllib.request.Request(_URL, data=body, method="POST", headers={
+        "Authorization": f"Bearer {secret}", "Content-Type": "application/json",
+        "Accept": "application/json", "User-Agent": "hermes-quota-plugin"})
+    try:
+        with urlopen_no_redirect(req, timeout=timeout) as resp:
+            resp.read(64 * 1024)
+            return {k.lower(): v for k, v in resp.headers.items()}, None
+    except urllib.error.HTTPError as exc:
+        headers = {k.lower(): v for k, v in (exc.headers or {}).items()}
+        code = exc.code
+        if exc.fp is not None:
+            exc.close()
+        if code == 429:
+            return headers, None
+        return {}, "auth-failed" if code == 401 else f"http-{code}"
+    except TimeoutError:
+        return {}, "timeout"
+    except Exception:  # noqa: BLE001
+        return {}, "fetch-error"
+
+
 @register(PROVIDER_ID)
 def fetch_groq_quota() -> QuotaResult:
+    if not probe_enabled():
+        return build_unavailable(PROVIDER_ID, "opt-in-disabled")
     try:
         secret = resolve_api_key()
     except Exception:  # noqa: BLE001
@@ -124,8 +186,9 @@ def fetch_groq_quota() -> QuotaResult:
     if not secret:
         return build_unavailable(PROVIDER_ID, "no-credentials")
     try:
-        headers: dict = {}
-        _payload, error = get_json(_URL, secret, headers_out=headers)
+        model = _settings().get("groqProbeModel")
+        model = model.strip() if isinstance(model, str) and model.strip() else _PROBE_MODEL
+        headers, error = _probe(secret, model)
         if error:
             return build_unavailable(PROVIDER_ID, error)
         now = datetime.now(timezone.utc)

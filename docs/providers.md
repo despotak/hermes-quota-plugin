@@ -12,7 +12,7 @@
 | `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; plan `Free tier` / `Pay-as-you-go` from the native key's `is_free_tier` (absent: no plan); see below |
 | `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
 | `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage; plan `Pay-as-you-go` (prepaid-only vendor) once the balance read succeeds |
-| `groq` | Hermes `groq` credential if the core knows it, else `GROQ_API_KEY` | `Daily requests` window (used %, reset) from the `x-ratelimit-*-requests` headers of a free `GET /openai/v1/models`; tokens-per-minute is a detail line; plan not shown (no header names the tier); no balances |
+| `groq` | Hermes `groq` credential if the core knows it, else `GROQ_API_KEY` | `Daily requests` window (used %, reset) (opt-in `groqProbeEnabled`) from the `x-ratelimit-*-requests` headers of one 1-token chat call; limits are per model; tokens-per-minute is a detail line; plan not shown (no header names the tier); no balances |
 | `mistral` | Hermes `mistral-ai` credential if the core knows it, else `MISTRAL_API_KEY` | Vibe budget and API budget windows (used %, reset) from `GET /v1/billing/budget`, plan from `/v1/billing/subscription` (`FREE` is shown as `Free`); no balances |
 | `venice` | Hermes `venice` credential if the core knows it, else `VENICE_API_KEY` | USD balance from `GET /api/v1/api_keys/rate_limits`; DIEM, bundled credits and next epoch as detail lines; plan from `apiTier.id`; `accessPermitted: false` marks API calls unavailable. **Not verified against a live account.** |
 | `novita` | Hermes `novita` credential if the core knows it, else `NOVITA_API_KEY` | Account balance in USD from `GET /openapi/v1/billing/balance/detail` (`availableBalance`, wire units 1/10000 USD), no fabricated percentage; plan `Pay-as-you-go`. **Not verified against a live account** |
@@ -318,21 +318,27 @@ owed and is shown unclamped. Month-to-date spend is the current month's
 call fails, the balance is still shown. Model-scoped credits are not included,
 and no percentage is invented.
 
-### Groq
+### Groq (opt-in)
 
-Groq has no balance endpoint, but every response carries `x-ratelimit-*`
-headers. The plugin sends one `GET https://api.groq.com/openai/v1/models` (no
-tokens spent) and reads them with `get_json(..., headers_out=...)`. The
-credential is Hermes' `groq` provider when the core knows it, else the
-`GROQ_API_KEY` environment variable.
+Groq has no balance endpoint. Its limits are stated only in `x-ratelimit-*`
+headers on **inference** responses: `GET /openai/v1/models` carries none
+(checked against the live API, despite third-party claims). Reading them costs
+one request, so the provider is opt-in: set `groqProbeEnabled: true` (or
+`HERMES_QUOTA_GROQ_PROBE_ENABLED=1`). Each refresh then sends one
+`max_tokens: 1` chat completion to `llama-3.1-8b-instant` (override with
+`groqProbeModel`). A 429 still carries the headers and is read, not treated as
+a failure. The credential is Hermes' `groq` provider when the core knows it,
+else the `GROQ_API_KEY` environment variable.
+
+**Groq's limits are per model.** The window shows the probe model's limits,
+not those of whichever model you run; point `groqProbeModel` at your working
+model to watch that one instead (each refresh then spends one of its requests).
 
 `x-ratelimit-limit/remaining/reset-requests` (per day) become the
 `Daily requests` window; `reset_at` is now plus the Go-style reset duration
 (`2m59.56s`, `1h2m3s`, `250ms`). The per-minute token bucket is almost always
 near 100 % and refills in seconds, so it is shown as a detail line, not a
-window. If `/models` does not return the request headers the provider reports
-`parse-pending`; it never makes a metered chat call to find out. The plan is
-left unset because no header names the tier.
+window. The plan is left unset because no header names the tier.
 
 ### Mistral
 
