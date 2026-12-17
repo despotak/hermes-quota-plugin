@@ -11,6 +11,7 @@
 | `kimi` | Hermes `kimi-coding` auth (dotenv/pool) or `~/kimi_session.json` | Session (5h), Monthly, and rate windows from `api.kimi.com/coding/v1/usages` |
 | `openrouter` | Hermes native API key + saved credential pool | Per-key caps/usage and one explicitly scoped account wallet; see below |
 | `deepseek` | Native DeepSeek API key | Account balances in USD/CNY and API-call availability, no fabricated percentage |
+| `deepinfra` | Native DeepInfra API key | Prepaid credit balance in USD and month-to-date spend, no fabricated percentage |
 | `opencode-go` | API key | See the OpenCode note below |
 | `zai` | Z.ai API key | GLM Coding Plan Session, Weekly and web-tools windows |
 | `commandcode` | Command Code CLI `~/.commandcode/auth.json`, then Hermes `commandcode` API-key auth | 5h, Weekly, and a known-plan Cycle window |
@@ -172,6 +173,21 @@ mode uses balance chips only when no percentage windows are available.
 Missing credentials and failed requests remain explicit unavailable states.
 Requests have a timeout, bounded response size, and no redirects; error details
 and credentials are never written into the display cache.
+### DeepInfra
+
+Reads `GET /payment/checklist` and `GET /payment/usage?from=YYYY.MM` at
+`https://api.deepinfra.com`. Credentials come from Hermes' native
+`resolve_api_key_provider_credentials("deepinfra")` helper; configure
+`DEEPINFRA_API_KEY` through Hermes as usual.
+
+The balance is `-(stripe_balance + recent)` in USD, the same figure DeepInfra's
+Billing page labels "Prepaid Credits" (`stripe_balance` is the signed ledger,
+`recent` is usage accrued since the last invoice). A negative result means money
+owed and is shown unclamped. Month-to-date spend is the current month's
+`total_cost` (reported in cents) and appears as a detail line; if only the usage
+call fails, the balance is still shown. Model-scoped credits are not included,
+and no percentage is invented.
+
 ### OpenRouter
 
 Reads `GET https://openrouter.ai/api/v1/key` separately for each distinct locally
